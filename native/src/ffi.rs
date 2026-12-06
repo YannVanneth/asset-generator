@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::generator::generate_dart_code;
+use crate::generator::{generate_dart_code, normalize_folder};
 use crate::scanner::scan_assets;
 
 #[derive(Deserialize)]
@@ -50,9 +50,13 @@ pub unsafe extern "C" fn lazy_asset_generate(
     let mut assets_by_folder = HashMap::new();
 
     for folder in &config.folders {
-        match scan_assets(root_path, folder, config.recursive) {
+        let normalized = match normalize_folder(folder) {
+            Ok(normalized) => normalized,
+            Err(err) => return return_error(&err),
+        };
+        match scan_assets(root_path, &normalized, config.recursive) {
             Ok(paths) => {
-                assets_by_folder.insert(folder.clone(), paths);
+                assets_by_folder.insert(normalized, paths);
             }
             Err(err) => return return_error(&err),
         }
@@ -63,6 +67,7 @@ pub unsafe extern "C" fn lazy_asset_generate(
         &config.context_class_name,
         &config.folders,
         &assets_by_folder,
+        config.recursive,
         config.include_part,
     ) {
         Ok(code) => match CString::new(code) {
@@ -77,7 +82,9 @@ fn return_error(msg: &str) -> *mut c_char {
     let sanitized = msg.replace('\0', " ");
     let err_msg = format!("__ERROR__: {sanitized}");
     CString::new(err_msg)
-        .unwrap_or_else(|_| CString::new("__ERROR__: Internal error creating error message").unwrap())
+        .unwrap_or_else(|_| {
+            CString::new("__ERROR__: Internal error creating error message").unwrap()
+        })
         .into_raw()
 }
 

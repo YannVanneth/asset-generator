@@ -1,3 +1,39 @@
+## 1.8.0
+
+### Asset path lists
+- Every generated group now has a `values` list with the full path of each
+  asset in that group and its subgroups, sorted. Use it to precache images or
+  to check in a test that every generated path is bundled.
+- `values` is now a reserved accessor name. A file such as `values.json` or a
+  folder named `values/` inside a scanned folder now fails generation with a
+  clear error; rename it to keep generating.
+
+### CLI fixes
+- `@GenerateAssets()` with no `folder`/`folders` now works with
+  `dart run lazy_asset_generator`. It discovers folders under `assets/` the
+  same way `build_runner` does. Before, both CLI engines failed with "At least
+  one asset folder is required."
+- The Rust engine now produces the same output and errors as the Dart
+  generator. Before, it could write Dart that did not compile:
+  - File names with `$`, quotes or control characters are now escaped.
+  - Assets named like inherited members (`hash_code.png`, `to_string.png`) are
+    rejected, not emitted as `final String hashCode`.
+  - It validates `className`, rejects traversal and glob folder paths, and
+    detects generated helper class collisions.
+  - Files inside hidden directories (for example `assets/images/.cache/`) are
+    no longer included.
+  - Folders written with a trailing slash, such as `'images/'`, no longer fail.
+- The pure Dart CLI engine now validates configured folders before reading the
+  disk, so a path such as `'../images'` is rejected before anything outside
+  `assets/` is listed.
+- Added a parity test that runs both engines on the same fixtures and requires
+  identical output or identical errors.
+
+### Package
+- Shortened the pub.dev description to say what the package does and how it
+  runs.
+- The example app prints the size of `assets.images.values`.
+
 ## 1.7.0
 
 ### Standalone CLI & Instant Code Generation

@@ -26,7 +26,7 @@ dependency:
 
 ```yaml
 dependencies:
-  lazy_asset_generator: ^1.7.0
+  lazy_asset_generator: ^1.8.0
 
 dev_dependencies:
   build_runner: ^2.8.0
@@ -125,6 +125,18 @@ final configPath = assets.data.config;
 Accessors return `String` paths, so they work with `Image.asset`, SVG packages,
 asset bundle loaders, audio players, and other APIs that accept asset paths.
 
+Every group also has a `values` list holding the full path of each asset in
+that group and its subgroups, sorted. Use it to warm the image cache at startup
+or to check in a test that every generated path is bundled:
+
+```dart
+for (final path in assets.images.values) {
+  await precacheImage(AssetImage(path), context);
+}
+
+// assets.images.marketing.values holds only the marketing/ subfolder.
+```
+
 ## Configuration
 
 | Option | Default | Behavior |
@@ -184,6 +196,10 @@ the start of filenames when access is needed from other libraries.
 Generation fails when files or folders produce the same accessor. For example,
 `logo.png` and `logo.svg` in the same directory both produce `logo`. Rename one
 of them, such as `logo_vector.svg`.
+
+`values` is reserved in every group for the generated list, so a file such as
+`values.json` or a folder named `values/` produces an error. The top-level
+folder passed to `folder`/`folders` may still be called `values`.
 
 Names that conflict with inherited Dart members, generated helper/context
 classes, or existing declarations in the manager's library also produce errors.

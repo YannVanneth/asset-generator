@@ -22,6 +22,15 @@ class AssetConfig {
 
   String get inputFileName => p.basename(targetFilePath);
 
+  /// Returns a copy of this config that scans [folders] instead.
+  AssetConfig withFolders(List<String> folders) => AssetConfig(
+    targetFilePath: targetFilePath,
+    outputFilePath: outputFilePath,
+    className: className,
+    folders: folders,
+    recursive: recursive,
+  );
+
   Map<String, dynamic> toJson() => {
     'input_file_name': inputFileName,
     'context_class_name': className,

@@ -188,5 +188,62 @@ void main() {
 
       expect(source, contains('abstract class _AppAssetsContext'));
     });
+
+    test('lists every asset path below each group in values', () {
+      final source = AssetSourceGenerator.generate(
+        inputFileName: 'asset_manager.dart',
+        contextClassName: 'AppAssets',
+        folders: ['images'],
+        recursive: true,
+        assetsByFolder: const {
+          'images': [
+            'assets/images/logo.png',
+            'assets/images/marketing/banner.png',
+            r'assets/images/price$tag.png',
+          ],
+        },
+      );
+
+      expect(
+        source,
+        contains(
+          '  final List<String> values = const [\n'
+          '    "assets/images/logo.png",\n'
+          '    "assets/images/marketing/banner.png",\n'
+          r'    "assets/images/price\$tag.png",'
+          '\n  ];',
+        ),
+      );
+      expect(
+        source,
+        contains(
+          'class _ImagesMarketing {\n'
+          '  final String banner = AssetPath.images("marketing/banner.png");\n'
+          '  final List<String> values = const [\n'
+          '    "assets/images/marketing/banner.png",\n'
+          '  ];',
+        ),
+      );
+    });
+
+    test('rejects assets that would shadow values', () {
+      expect(
+        () => AssetSourceGenerator.generate(
+          inputFileName: 'asset_manager.dart',
+          contextClassName: 'AppAssets',
+          folders: ['data'],
+          assetsByFolder: const {
+            'data': ['assets/data/values.json'],
+          },
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains("generated 'values' list"),
+          ),
+        ),
+      );
+    });
   });
 }

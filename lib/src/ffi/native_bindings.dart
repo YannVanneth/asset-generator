@@ -180,16 +180,21 @@ class NativeAssetEngine {
     bool writeToFile = true,
     bool forceDart = false,
   }) {
+    // Folder discovery happens in Dart so both engines scan the same folders.
+    final resolved = DartAssetGenerator.resolveFolders(
+      projectRoot: projectRoot,
+      config: config,
+    );
     if (forceDart || !isAvailable) {
       return DartAssetGenerator.generate(
         projectRoot: projectRoot,
-        config: config,
+        config: resolved,
         writeToFile: writeToFile,
       );
     }
 
     final rootUtf8 = projectRoot.toNativeUtf8();
-    final jsonStr = jsonEncode(config.toJson());
+    final jsonStr = jsonEncode(resolved.toJson());
     final jsonUtf8 = jsonStr.toNativeUtf8();
 
     Pointer<Utf8>? resultPtr;
@@ -203,7 +208,7 @@ class NativeAssetEngine {
       }
 
       if (writeToFile) {
-        final outFile = File(p.join(projectRoot, config.outputFilePath));
+        final outFile = File(p.join(projectRoot, resolved.outputFilePath));
         outFile.parent.createSync(recursive: true);
         outFile.writeAsStringSync(resultStr);
       }

@@ -1,13 +1,73 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const DART_KEYWORDS: &[&str] = &[
-    "abstract", "as", "assert", "async", "await", "base", "break", "case", "catch", "class",
-    "const", "continue", "covariant", "default", "deferred", "do", "dynamic", "else", "enum",
-    "export", "extends", "extension", "external", "factory", "false", "final", "finally", "for",
-    "function", "get", "hide", "if", "implements", "import", "in", "interface", "is", "late",
-    "library", "mixin", "new", "null", "on", "operator", "part", "required", "rethrow", "return",
-    "sealed", "set", "show", "static", "super", "switch", "sync", "this", "throw", "true", "try",
-    "type", "typedef", "var", "void", "when", "while", "with", "yield",
+    "abstract",
+    "as",
+    "assert",
+    "async",
+    "await",
+    "base",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "covariant",
+    "default",
+    "deferred",
+    "do",
+    "dynamic",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "extension",
+    "external",
+    "factory",
+    "false",
+    "final",
+    "finally",
+    "for",
+    "function",
+    "get",
+    "hide",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "interface",
+    "is",
+    "late",
+    "library",
+    "mixin",
+    "new",
+    "null",
+    "on",
+    "operator",
+    "part",
+    "required",
+    "rethrow",
+    "return",
+    "sealed",
+    "set",
+    "show",
+    "static",
+    "super",
+    "switch",
+    "sync",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "type",
+    "typedef",
+    "var",
+    "void",
+    "when",
+    "while",
+    "with",
+    "yield",
 ];
 
 pub fn sanitize_identifier(input: &str) -> String {
@@ -35,10 +95,7 @@ pub fn sanitize_identifier(input: &str) -> String {
     }
 
     let first = parts[0].to_ascii_lowercase();
-    let rest: String = parts[1..]
-        .iter()
-        .map(|p| capitalize(p))
-        .collect();
+    let rest: String = parts[1..].iter().map(|p| capitalize(p)).collect();
 
     let mut name = format!("{first}{rest}");
 
@@ -62,18 +119,37 @@ pub fn capitalize(s: &str) -> String {
 }
 
 fn class_name_for(folder: &str, path_segments: &[&str]) -> String {
-    let folder_id = sanitize_identifier(folder);
-    let mut parts = vec![capitalize(&folder_id)];
+    let mut parts = vec![capitalize(&sanitize_identifier(folder))];
     for segment in path_segments {
         parts.push(capitalize(&sanitize_identifier(segment)));
     }
     format!("_{}", parts.concat())
 }
 
+/// Member generated on every helper class that lists all of its asset paths.
+const VALUES_MEMBER: &str = "values";
+
+const INHERITED_MEMBERS: &[&str] = &["hashCode", "runtimeType", "toString", "noSuchMethod"];
+
 #[derive(Default)]
 struct AssetNode {
     files: Vec<AssetFile>,
     children: BTreeMap<String, AssetNode>,
+}
+
+impl AssetNode {
+    fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.children.is_empty()
+    }
+
+    fn collect_paths(&self, out: &mut Vec<String>) {
+        for file in &self.files {
+            out.push(file.asset_path.clone());
+        }
+        for child in self.children.values() {
+            child.collect_paths(out);
+        }
+    }
 }
 
 struct AssetFile {
@@ -82,74 +158,173 @@ struct AssetFile {
     file_name: String,
 }
 
+/// Validates and normalizes a configured folder relative to `assets/`.
+///
+/// Mirrors `_normalizeFolder` in the Dart generator, including its messages.
+pub fn normalize_folder(folder: &str) -> Result<String, String> {
+    let portable = folder.replace('\\', "/");
+    let invalid = || {
+        format!(
+            "Invalid asset folder '{folder}'. \
+             Use a relative folder under assets/ without traversal or glob patterns."
+        )
+    };
+    let bytes = portable.as_bytes();
+    let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if portable.is_empty()
+        || portable.starts_with('/')
+        || has_drive
+        || portable.split('/').any(|s| s == "." || s == "..")
+        || portable.contains(['*', '?', '[', ']', '{', '}'])
+    {
+        return Err(invalid());
+    }
+    let normalized = portable
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+    if normalized.is_empty() {
+        return Err(format!("Invalid asset folder '{folder}'."));
+    }
+    Ok(normalized)
+}
+
+/// Whether every segment of `path` is non-empty and not hidden.
+pub fn is_visible_asset(path: &str) -> bool {
+    !path.is_empty()
+        && path
+            .replace('\\', "/")
+            .split('/')
+            .all(|s| !s.is_empty() && !s.starts_with('.'))
+}
+
+fn validate_class_name(name: &str) -> Result<(), String> {
+    let mut chars = name.chars();
+    let valid = match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+            chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    };
+    if !valid || name == "_" || DART_KEYWORDS.contains(&name) {
+        return Err(format!(
+            "Invalid className '{name}'. Use a valid Dart class identifier."
+        ));
+    }
+    Ok(())
+}
+
+/// Escapes `value` for use inside a single- or double-quoted Dart string.
+fn quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\'' => out.push_str("\\'"),
+            '$' => out.push_str("\\$"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                out.push_str(&format!("\\u{:04x}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn collision(name: &str, location: &str, previous: &str, source: &str) -> String {
+    format!(
+        "Asset identifier collision for '{name}' in {location}: \
+         {previous} and {source}. Rename one of the assets or folders."
+    )
+}
+
+fn validate_member_name(name: &str, source: &str) -> Result<(), String> {
+    if INHERITED_MEMBERS.contains(&name) {
+        return Err(format!(
+            "Asset identifier '{name}' from '{source}' conflicts \
+             with an inherited Dart member. Rename the asset or folder."
+        ));
+    }
+    Ok(())
+}
+
 pub fn generate_dart_code(
     input_file_name: &str,
     context_class_name: &str,
     folders: &[String],
     assets_by_folder: &HashMap<String, Vec<String>>,
+    recursive: bool,
     include_part: bool,
 ) -> Result<String, String> {
-    if folders.is_empty() {
-        return Err("At least one asset folder is required.".to_string());
-    }
-
+    validate_class_name(context_class_name)?;
     let mut normalized_folders: Vec<String> = folders
         .iter()
-        .map(|f| f.trim_matches('/').replace('\\', "/"))
-        .collect::<HashSet<_>>()
+        .map(|f| normalize_folder(f))
+        .collect::<Result<HashSet<_>, _>>()?
         .into_iter()
         .collect();
     normalized_folders.sort();
+    if normalized_folders.is_empty() {
+        return Err("At least one asset folder is required.".to_string());
+    }
 
     let mut trees: BTreeMap<String, AssetNode> = BTreeMap::new();
-
     for folder in &normalized_folders {
         let mut root = AssetNode::default();
         let expected_prefix = format!("assets/{folder}/");
         let mut seen_paths = HashSet::new();
 
-        if let Some(assets) = assets_by_folder.get(folder) {
-            for asset_path in assets {
-                if !seen_paths.insert(asset_path.clone()) {
-                    continue;
-                }
-                if !asset_path.starts_with(&expected_prefix) {
-                    return Err(format!(
-                        "Asset '{asset_path}' is outside configured folder '{folder}'."
-                    ));
-                }
-
-                let rel_path = &asset_path[expected_prefix.len()..];
-                let segments: Vec<&str> = rel_path.split('/').collect();
-                if segments.iter().any(|s| s.is_empty() || *s == "." || *s == "..") {
-                    return Err(format!("Invalid asset path '{asset_path}'."));
-                }
-
-                insert_asset(&mut root, asset_path, segments);
+        for asset_path in assets_by_folder.get(folder).into_iter().flatten() {
+            if !is_visible_asset(asset_path) || !seen_paths.insert(asset_path.as_str()) {
+                continue;
             }
+            if !asset_path.starts_with(&expected_prefix) {
+                return Err(format!(
+                    "Asset '{asset_path}' is outside configured folder '{folder}'."
+                ));
+            }
+            let segments: Vec<&str> = asset_path[expected_prefix.len()..].split('/').collect();
+            if segments
+                .iter()
+                .any(|s| s.is_empty() || *s == "." || *s == "..")
+            {
+                return Err(format!("Invalid asset path '{asset_path}'."));
+            }
+            if !recursive && segments.len() != 1 {
+                continue;
+            }
+            insert_asset(&mut root, asset_path, &segments);
         }
 
-        if root.files.is_empty() && root.children.is_empty() {
-            return Err(format!("No visible assets were found in 'assets/{folder}/'."));
+        if root.is_empty() {
+            return Err(format!(
+                "No visible assets were found in 'assets/{folder}/'."
+            ));
         }
-
         trees.insert(folder.clone(), root);
     }
 
-    // Validation
     validate_unique_names(&normalized_folders, &trees)?;
+    validate_generated_class_names(&normalized_folders, &trees, context_class_name)?;
 
     let mut output = String::new();
     if include_part {
-        output.push_str(&format!("part of '{input_file_name}';\n\n"));
+        output.push_str(&format!("part of '{}';\n\n", quote(input_file_name)));
     }
 
-    output.push_str("class AssetPath {\n");
-    output.push_str("  const AssetPath._();\n\n");
+    output.push_str("class AssetPath {\n  const AssetPath._();\n\n");
     for folder in &normalized_folders {
-        let method_name = sanitize_identifier(folder);
         output.push_str(&format!(
-            "  static String {method_name}(String assetName) => 'assets/{folder}/$assetName';\n"
+            "  static String {}(String assetName) => 'assets/{}/$assetName';\n",
+            sanitize_identifier(folder),
+            quote(folder)
         ));
     }
     output.push_str("}\n\n");
@@ -158,7 +333,9 @@ pub fn generate_dart_code(
     for folder in &normalized_folders {
         let helper_class = class_name_for(folder, &[]);
         let instance_name = sanitize_identifier(folder);
-        output.push_str(&format!("  {helper_class} {instance_name} = {helper_class}();\n"));
+        output.push_str(&format!(
+            "  {helper_class} {instance_name} = {helper_class}();\n"
+        ));
     }
     output.push_str("}\n\n");
 
@@ -169,32 +346,30 @@ pub fn generate_dart_code(
     Ok(output)
 }
 
-fn insert_asset(mut root: &mut AssetNode, asset_path: &str, segments: Vec<&str>) {
-    for (i, segment) in segments.iter().enumerate() {
-        if i == segments.len() - 1 {
-            root.files.push(AssetFile {
-                asset_path: asset_path.to_string(),
-                relative_path: segments.join("/"),
-                file_name: segment.to_string(),
-            });
-        } else {
-            root = root.children.entry(segment.to_string()).or_default();
-        }
+fn insert_asset(root: &mut AssetNode, asset_path: &str, segments: &[&str]) {
+    let mut node = root;
+    let (file_name, dirs) = segments.split_last().expect("segments are never empty");
+    for dir in dirs {
+        node = node.children.entry((*dir).to_string()).or_default();
     }
+    node.files.push(AssetFile {
+        asset_path: asset_path.to_string(),
+        relative_path: segments.join("/"),
+        file_name: (*file_name).to_string(),
+    });
 }
 
 fn validate_unique_names(
     folders: &[String],
     trees: &BTreeMap<String, AssetNode>,
 ) -> Result<(), String> {
-    let mut root_names = HashMap::new();
+    let mut root_names: HashMap<String, &str> = HashMap::new();
     for folder in folders {
         let name = sanitize_identifier(folder);
-        if let Some(prev) = root_names.insert(name.clone(), folder.clone()) {
-            if prev != *folder {
-                return Err(format!(
-                    "Asset identifier collision for '{name}' in folders: {prev} and {folder}."
-                ));
+        validate_member_name(&name, folder)?;
+        if let Some(previous) = root_names.insert(name.clone(), folder) {
+            if previous != folder {
+                return Err(collision(&name, "folders", previous, folder));
             }
         }
         validate_node(&trees[folder], folder, &[])?;
@@ -202,51 +377,106 @@ fn validate_unique_names(
     Ok(())
 }
 
-fn validate_node(
-    node: &AssetNode,
+fn record_name(
+    names: &mut HashMap<String, String>,
+    name: String,
+    source: &str,
     folder: &str,
     parent_segments: &[&str],
 ) -> Result<(), String> {
+    validate_member_name(&name, source)?;
+    if name == VALUES_MEMBER {
+        return Err(format!(
+            "Asset identifier '{name}' from '{source}' conflicts with the generated \
+             '{VALUES_MEMBER}' list. Rename the asset or folder."
+        ));
+    }
+    if let Some(previous) = names.get(&name) {
+        if previous != source {
+            let location = format!("'assets/{folder}/{}'", parent_segments.join("/"));
+            return Err(collision(&name, &location, previous, source));
+        }
+    }
+    names.insert(name, source.to_string());
+    Ok(())
+}
+
+fn validate_node(node: &AssetNode, folder: &str, parent_segments: &[&str]) -> Result<(), String> {
     let mut names = HashMap::new();
     for file in &node.files {
         let name = sanitize_identifier(&file.file_name);
-        if let Some(prev) = names.insert(name.clone(), file.asset_path.clone()) {
-            if prev != file.asset_path {
-                return Err(format!(
-                    "Asset identifier collision for '{name}' in 'assets/{folder}/{}': {prev} and {}.",
-                    parent_segments.join("/"),
-                    file.asset_path
-                ));
-            }
-        }
+        record_name(&mut names, name, &file.asset_path, folder, parent_segments)?;
     }
     for (child_name, child_node) in &node.children {
         let name = sanitize_identifier(child_name);
-        if let Some(prev) = names.insert(name.clone(), child_name.clone()) {
-            if prev != *child_name {
-                return Err(format!(
-                    "Asset identifier collision for '{name}' in 'assets/{folder}/{}': {prev} and {child_name}.",
-                    parent_segments.join("/")
-                ));
-            }
-        }
-        let mut next_segments = parent_segments.to_vec();
-        next_segments.push(child_name);
-        validate_node(child_node, folder, &next_segments)?;
+        record_name(&mut names, name, child_name, folder, parent_segments)?;
+        let mut next = parent_segments.to_vec();
+        next.push(child_name);
+        validate_node(child_node, folder, &next)?;
     }
     Ok(())
 }
 
-fn render_node(
-    output: &mut String,
+fn validate_generated_class_names(
+    folders: &[String],
+    trees: &BTreeMap<String, AssetNode>,
+    context_class_name: &str,
+) -> Result<(), String> {
+    let mut class_names: HashMap<String, String> = HashMap::new();
+    class_names.insert("AssetPath".into(), "asset path utility".into());
+    class_names.insert(
+        format!("_{context_class_name}Context"),
+        "generated context".into(),
+    );
+    for folder in folders {
+        record_class_name(
+            &mut class_names,
+            class_name_for(folder, &[]),
+            folder.clone(),
+        )?;
+        walk_class_names(&trees[folder], folder, &[], &mut class_names)?;
+    }
+    Ok(())
+}
+
+fn walk_class_names(
     node: &AssetNode,
     folder: &str,
-    path_segments: &[&str],
-) {
+    parent_segments: &[&str],
+    class_names: &mut HashMap<String, String>,
+) -> Result<(), String> {
+    for (child_name, child_node) in &node.children {
+        let mut path = parent_segments.to_vec();
+        path.push(child_name);
+        let source = format!("{folder}/{}", path.join("/"));
+        record_class_name(class_names, class_name_for(folder, &path), source)?;
+        walk_class_names(child_node, folder, &path, class_names)?;
+    }
+    Ok(())
+}
+
+fn record_class_name(
+    class_names: &mut HashMap<String, String>,
+    class_name: String,
+    source: String,
+) -> Result<(), String> {
+    if let Some(previous) = class_names.get(&class_name) {
+        return Err(collision(
+            &class_name,
+            "generated helper classes",
+            previous,
+            &source,
+        ));
+    }
+    class_names.insert(class_name, source);
+    Ok(())
+}
+
+fn render_node(output: &mut String, node: &AssetNode, folder: &str, path_segments: &[&str]) {
     let class_name = class_name_for(folder, path_segments);
     output.push_str(&format!("class {class_name} {{\n"));
 
-    for (child_name, _) in &node.children {
+    for child_name in node.children.keys() {
         let mut child_path = path_segments.to_vec();
         child_path.push(child_name);
         let child_class = class_name_for(folder, &child_path);
@@ -256,17 +486,23 @@ fn render_node(
 
     let mut sorted_files: Vec<&AssetFile> = node.files.iter().collect();
     sorted_files.sort_by(|a, b| a.asset_path.cmp(&b.asset_path));
-
+    let method = sanitize_identifier(folder);
     for file in sorted_files {
-        let id = sanitize_identifier(&file.file_name);
-        let method = sanitize_identifier(folder);
         output.push_str(&format!(
-            "  final String {id} = AssetPath.{method}(\"{}\");\n",
-            file.relative_path
+            "  final String {} = AssetPath.{method}(\"{}\");\n",
+            sanitize_identifier(&file.file_name),
+            quote(&file.relative_path)
         ));
     }
 
-    output.push_str("}\n\n");
+    let mut paths = Vec::new();
+    node.collect_paths(&mut paths);
+    paths.sort();
+    output.push_str(&format!("  final List<String> {VALUES_MEMBER} = const [\n"));
+    for path in &paths {
+        output.push_str(&format!("    \"{}\",\n", quote(path)));
+    }
+    output.push_str("  ];\n}\n\n");
 
     for (child_name, child_node) in &node.children {
         let mut child_path = path_segments.to_vec();
@@ -301,10 +537,51 @@ mod tests {
             &["images".to_string()],
             &assets,
             true,
+            true,
         )
         .expect("Generation failed");
 
         assert!(output.contains("class _ImagesMarketing {"));
         assert!(output.contains("final String logo = AssetPath.images(\"marketing/logo.png\");"));
+    }
+
+    #[test]
+    fn test_escapes_and_rejects_like_dart() {
+        let mut assets = HashMap::new();
+        assets.insert(
+            "images".to_string(),
+            vec!["assets/images/price$tag.png".to_string()],
+        );
+        let output = generate_dart_code(
+            "a.dart",
+            "Assets",
+            &["images".to_string()],
+            &assets,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(output.contains(r#"AssetPath.images("price\$tag.png")"#));
+        assert!(output.contains(r#""assets/images/price\$tag.png","#));
+
+        assets.insert(
+            "images".to_string(),
+            vec!["assets/images/to_string.png".to_string()],
+        );
+        let err = generate_dart_code(
+            "a.dart",
+            "Assets",
+            &["images".to_string()],
+            &assets,
+            false,
+            true,
+        )
+        .unwrap_err();
+        assert!(err.contains("inherited Dart member"));
+
+        assert!(normalize_folder("../images").is_err());
+        assert!(normalize_folder("images/*").is_err());
+        assert_eq!(normalize_folder("images//icons/").unwrap(), "images/icons");
+        assert!(validate_class_name("class").is_err());
     }
 }
