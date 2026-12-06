@@ -1,14 +1,6 @@
-## 1.8.0
+## 1.8.1
 
-### Asset path lists
-- Every generated group now has a `values` list with the full path of each
-  asset in that group and its subgroups, sorted. Use it to precache images or
-  to check in a test that every generated path is bundled.
-- `values` is now a reserved accessor name. A file such as `values.json` or a
-  folder named `values/` inside a scanned folder now fails generation with a
-  clear error; rename it to keep generating.
-
-### CLI fixes
+### Fixes
 - `@GenerateAssets()` with no `folder`/`folders` now works with
   `dart run lazy_asset_generator`. It discovers folders under `assets/` the
   same way `build_runner` does. Before, both CLI engines failed with "At least
@@ -28,6 +20,16 @@
   `assets/` is listed.
 - Added a parity test that runs both engines on the same fixtures and requires
   identical output or identical errors.
+
+## 1.8.0
+
+### Asset path lists
+- Every generated group now has a `values` list with the full path of each
+  asset in that group and its subgroups, sorted. Use it to precache images or
+  to check in a test that every generated path is bundled.
+- `values` is now a reserved accessor name. A file such as `values.json` or a
+  folder named `values/` inside a scanned folder now fails generation with a
+  clear error; rename it to keep generating.
 
 ### Package
 - Shortened the pub.dev description to say what the package does and how it

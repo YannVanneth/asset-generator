@@ -2,7 +2,7 @@ name: lazy_asset_generator
 description: >
   Generates type-safe Dart accessors for Flutter assets with IDE autocomplete,
   using build_runner or a standalone CLI watcher.
-version: 1.8.0
+version: 1.8.1
 homepage: https://github.com/YannVanneth/asset-generator
 repository: https://github.com/YannVanneth/asset-generator
 issue_tracker: https://github.com/YannVanneth/asset-generator/issues
