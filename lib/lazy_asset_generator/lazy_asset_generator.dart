@@ -170,6 +170,14 @@ class AssetSourceGenerator {
     recursive: recursive,
   );
 
+  /// Validates and normalizes a configured folder relative to `assets/`.
+  ///
+  /// Throws a [FormatException] for empty, absolute, traversing or glob paths.
+  static String normalizeFolder(String folder) => _normalizeFolder(folder);
+
+  /// Whether [path] is visible, meaning no segment is empty or hidden.
+  static bool isVisibleAsset(String path) => _isVisibleAsset(path);
+
   static String _generate({
     required String inputFileName,
     required String contextClassName,
@@ -383,6 +391,12 @@ class AssetSourceGenerator {
     List<String> parentSegments,
   ) {
     _validateMemberName(name, source);
+    if (name == _valuesMember) {
+      throw FormatException(
+        "Asset identifier '$name' from '$source' conflicts with the generated "
+        "'$_valuesMember' list. Rename the asset or folder.",
+      );
+    }
     final previous = names[name];
     if (previous != null && previous != source) {
       _throwCollision(name, "'assets/$folder/${parentSegments.join('/')}'", [
@@ -434,7 +448,12 @@ class AssetSourceGenerator {
         'AssetPath.$methodName("${_quote(file.relativePath)}");',
       );
     }
+    output.writeln('  final List<String> $_valuesMember = const [');
+    for (final assetPath in _collectPaths(root)..sort()) {
+      output.writeln('    "${_quote(assetPath)}",');
+    }
     output
+      ..writeln('  ];')
       ..writeln('}')
       ..writeln();
 
@@ -449,6 +468,11 @@ class AssetSourceGenerator {
       );
     }
   }
+
+  static List<String> _collectPaths(_AssetNode node) => [
+    for (final file in node.files) file.assetPath,
+    for (final child in node.children.values) ..._collectPaths(child),
+  ];
 
   static String _classNameFor(String folder, List<String> pathSegments) {
     final parts = [
@@ -474,6 +498,9 @@ class _AssetFile {
 
   String get path => p.basename(assetPath);
 }
+
+/// Member generated on every helper class that lists all of its asset paths.
+const _valuesMember = 'values';
 
 String _readString(ConstantReader annotation, String field) =>
     annotation.read(field).stringValue;

@@ -37,3 +37,6 @@ node_modules
 .superpowers/
 
 native/target/
+
+# graphify knowledge-graph output (local only)
+graphify-out/

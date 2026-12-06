@@ -11,23 +11,28 @@ pub fn scan_assets<P: AsRef<Path>>(
     folder: &str,
     recursive: bool,
 ) -> Result<Vec<String>, String> {
-    let normalized_folder = folder.trim_matches('/').replace('\\', "/");
+    let normalized_folder = crate::generator::normalize_folder(folder)?;
     let asset_dir = project_root
         .as_ref()
         .join("assets")
         .join(&normalized_folder);
 
     if !asset_dir.exists() {
-        return Err(format!("No visible assets were found in 'assets/{}/'.", normalized_folder));
+        return Err(format!(
+            "No visible assets were found in 'assets/{}/'.",
+            normalized_folder
+        ));
     }
 
     let mut paths = Vec::new();
 
-    let walker = if recursive {
-        WalkDir::new(&asset_dir).into_iter()
-    } else {
-        WalkDir::new(&asset_dir).max_depth(1).into_iter()
-    };
+    let max_depth = if recursive { usize::MAX } else { 1 };
+    // Skip hidden entries below the folder root, so files inside hidden
+    // directories such as `.git/` are never scanned.
+    let walker = WalkDir::new(&asset_dir)
+        .max_depth(max_depth)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
 
     for entry in walker {
         let entry = match entry {
@@ -54,7 +59,10 @@ pub fn scan_assets<P: AsRef<Path>>(
     paths.sort();
 
     if paths.is_empty() {
-        return Err(format!("No visible assets were found in 'assets/{}/'.", normalized_folder));
+        return Err(format!(
+            "No visible assets were found in 'assets/{}/'.",
+            normalized_folder
+        ));
     }
 
     Ok(paths)

@@ -45,6 +45,41 @@ class Assets extends _AssetsContext {}
       );
     });
 
+    for (final forceDart in [false, true]) {
+      test('CLI discovers folders when none are configured '
+          '(forceDart: $forceDart)', () async {
+        final tempDir = Directory.systemTemp.createTempSync('cli_discover_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+        for (final file in ['images/logo.png', 'icons/home.svg']) {
+          File(p.join(tempDir.path, 'assets', file))
+            ..createSync(recursive: true)
+            ..writeAsStringSync('x');
+        }
+        File(p.join(tempDir.path, 'lib', 'assets.dart'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('''
+import 'package:lazy_asset_generator/lazy_asset_generator.dart';
+part 'assets.g.dart';
+
+@GenerateAssets()
+class Assets extends _AssetsContext {}
+''');
+
+        final exitCode = await CliRunner().run([
+          '--path',
+          tempDir.path,
+          if (forceDart) '--force-dart',
+        ]);
+        expect(exitCode, equals(0));
+
+        final code = File(
+          p.join(tempDir.path, 'lib', 'assets.g.dart'),
+        ).readAsStringSync();
+        expect(code, contains('_Icons icons = _Icons();'));
+        expect(code, contains('_Images images = _Images();'));
+      });
+    }
+
     test('CLI runner handles --force-dart flag', () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'cli_force_dart_test_',

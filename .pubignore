@@ -34,3 +34,6 @@ native/target/
 
 # Exclude internal planning documents from pub package
 docs/
+
+# graphify knowledge-graph output (local only)
+graphify-out/
