@@ -21,6 +21,10 @@
 - Added a parity test that runs both engines on the same fixtures and requires
   identical output or identical errors.
 
+### Dependencies
+- Allow `build` 5.x (`>=4.0.0 <6.0.0`), so the package works with the latest
+  `build_runner`.
+
 ## 1.8.0
 
 ### Asset path lists
