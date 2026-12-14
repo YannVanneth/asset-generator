@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:lazy_asset_generator/lazy_asset_generator/lazy_asset_generator.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
+import 'package:yaml_edit/yaml_edit.dart';
 
 /// Compares generated asset paths with the `flutter: assets:` declarations
 /// in a project's `pubspec.yaml`.
@@ -49,6 +50,44 @@ class PubspecAssets {
       }
     }
     return PubspecAssets._(file.path, missing.toList()..sort());
+  }
+
+  /// Appends [directories] to `flutter: assets:` in [pubspecPath], creating
+  /// the `flutter` and `assets` keys when they are missing.
+  ///
+  /// Uses `yaml_edit`, so existing entries, comments and formatting are
+  /// kept. Directories already declared are skipped. Returns the
+  /// directories that were added.
+  static List<String> addDeclarations(
+    String pubspecPath,
+    Iterable<String> directories,
+  ) {
+    final file = File(pubspecPath);
+    final editor = YamlEditor(file.readAsStringSync());
+    final root = editor.parseAt([]);
+    if (root is! YamlMap) {
+      throw FormatException('$pubspecPath is not a YAML map.');
+    }
+
+    final declared = declaredEntries(root);
+    final toAdd = [
+      for (final directory in directories)
+        if (!declared.contains(directory)) directory,
+    ];
+    if (toAdd.isEmpty) return const [];
+
+    final flutter = root['flutter'];
+    if (flutter is! YamlMap) {
+      editor.update(['flutter'], {'assets': toAdd});
+    } else if (flutter['assets'] is! YamlList) {
+      editor.update(['flutter', 'assets'], toAdd);
+    } else {
+      for (final directory in toAdd) {
+        editor.appendToList(['flutter', 'assets'], directory);
+      }
+    }
+    file.writeAsStringSync(editor.toString());
+    return toAdd;
   }
 
   /// The asset entries under `flutter: assets:` in [pubspec].

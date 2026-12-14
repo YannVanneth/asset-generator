@@ -9,11 +9,15 @@ import 'package:lazy_asset_generator/src/pubspec/pubspec_assets.dart';
 class PubspecReporter {
   final String projectRoot;
 
+  /// Whether to add undeclared directories to `pubspec.yaml` instead of
+  /// only warning about them.
+  final bool syncPubspec;
+
   /// Missing directories printed last time, so the watcher only repeats a
   /// warning when the set changes.
   String? _lastWarning;
 
-  PubspecReporter(this.projectRoot);
+  PubspecReporter(this.projectRoot, {this.syncPubspec = false});
 
   /// Every visible asset path the [configs] generate accessors for.
   ///
@@ -42,19 +46,34 @@ class PubspecReporter {
   PubspecAssets? check(List<AssetConfig> configs) =>
       PubspecAssets.check(projectRoot, assetPaths(configs));
 
-  /// Checks [configs] and prints any undeclared directories.
+  /// Checks [configs] and prints any undeclared directories, or adds them to
+  /// `pubspec.yaml` when [syncPubspec] is set.
   ///
-  /// A pubspec that cannot be parsed is reported and otherwise ignored, so
-  /// it never fails generation. Returns the check result, if any.
+  /// A pubspec that cannot be parsed or written is reported and otherwise
+  /// ignored, so it never fails generation. Returns the final check result,
+  /// if any.
   PubspecAssets? report(
     List<AssetConfig> configs, {
     bool onlyOnChange = false,
   }) {
-    final PubspecAssets? result;
+    PubspecAssets? result;
     try {
       result = check(configs);
+      if (syncPubspec && result != null && !result.isComplete) {
+        final added = PubspecAssets.addDeclarations(
+          result.pubspecPath,
+          result.missingDirectories,
+        );
+        for (final directory in added) {
+          stdout.writeln('[INFO] Added $directory to pubspec.yaml');
+        }
+        result = check(configs);
+      }
     } on FormatException catch (error) {
       stderr.writeln('[WARN] Skipped the pubspec.yaml check: ${error.message}');
+      return null;
+    } on FileSystemException catch (error) {
+      stderr.writeln('[WARN] Could not update pubspec.yaml: ${error.message}');
       return null;
     }
     warn(result, onlyOnChange: onlyOnChange);
@@ -80,6 +99,9 @@ class PubspecReporter {
     for (final directory in result!.missingDirectories) {
       stderr.writeln('  - $directory');
     }
-    stderr.writeln('Add them under flutter: assets: in ${result.pubspecPath}.');
+    stderr.writeln(
+      'Run with --sync-pubspec to add them, '
+      'or add them under flutter: assets: in ${result.pubspecPath}.',
+    );
   }
 }

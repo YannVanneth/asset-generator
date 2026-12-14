@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:lazy_asset_generator/src/cli/runner.dart';
 import 'package:lazy_asset_generator/src/cli/watcher.dart';
 import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
+import 'package:lazy_asset_generator/src/pubspec/pubspec_assets.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -251,6 +252,128 @@ flutter:
       final result = await _runCli(['--path', root, '--force-dart']);
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(result.stderr, isNot(contains('[WARN]')));
+    });
+  });
+
+  group('--sync-pubspec and --check', () {
+    String pubspecOf(String root) =>
+        File(p.join(root, 'pubspec.yaml')).readAsStringSync();
+
+    test('sync appends directories and keeps comments and entries', () async {
+      final root = _flutterProject(_images, '''
+name: app # the app
+
+flutter:
+  uses-material-design: true
+  # Bundled assets.
+  assets:
+    - assets/data/
+''');
+      final exitCode = await CliRunner().run([
+        '--path',
+        root,
+        '--force-dart',
+        '--sync-pubspec',
+      ]);
+      expect(exitCode, 0);
+      expect(pubspecOf(root), '''
+name: app # the app
+
+flutter:
+  uses-material-design: true
+  # Bundled assets.
+  assets:
+    - assets/data/
+    - assets/images/
+    - assets/images/marketing/
+''');
+    });
+
+    test('sync creates flutter: assets: when it is missing', () async {
+      final root = _flutterProject(_images, '''
+name: app
+dependencies:
+  flutter:
+    sdk: flutter
+''');
+      final exitCode = await CliRunner().run([
+        '--path',
+        root,
+        '--force-dart',
+        '--sync-pubspec',
+      ]);
+      expect(exitCode, 0);
+      final result = PubspecAssets.check(root, [
+        'assets/images/logo.png',
+        'assets/images/marketing/banner.png',
+      ]);
+      expect(result!.isComplete, isTrue, reason: pubspecOf(root));
+      expect(pubspecOf(root), contains('sdk: flutter'));
+    });
+
+    test('sync is a no-op when everything is declared', () async {
+      const pubspec = '''
+name: app
+flutter:
+  assets:
+    - assets/images/
+    - assets/images/marketing/
+''';
+      final root = _flutterProject(_images, pubspec);
+      final exitCode = await CliRunner().run([
+        '--path',
+        root,
+        '--force-dart',
+        '--sync-pubspec',
+      ]);
+      expect(exitCode, 0);
+      expect(pubspecOf(root), pubspec);
+    });
+
+    test('--check fails on missing declarations without writing', () async {
+      const pubspec = '''
+name: app
+flutter:
+  assets:
+    - assets/images/
+''';
+      final root = _flutterProject(_images, pubspec);
+      final exitCode = await CliRunner().run([
+        '--path',
+        root,
+        '--force-dart',
+        '--check',
+      ]);
+      expect(exitCode, 1);
+      expect(pubspecOf(root), pubspec);
+    });
+
+    test('--check passes when everything is declared', () async {
+      final root = _flutterProject(_images, '''
+name: app
+flutter:
+  assets:
+    - assets/images/
+    - assets/images/marketing/
+''');
+      final exitCode = await CliRunner().run([
+        '--path',
+        root,
+        '--force-dart',
+        '--check',
+      ]);
+      expect(exitCode, 0);
+    });
+
+    test('--check cannot be combined with --sync-pubspec or --watch', () async {
+      final root = _flutterProject(_images, 'name: app\nflutter:\n');
+      for (final flag in ['--sync-pubspec', '--watch']) {
+        expect(
+          await CliRunner().run(['--path', root, '--check', flag]),
+          1,
+          reason: flag,
+        );
+      }
     });
   });
 }
