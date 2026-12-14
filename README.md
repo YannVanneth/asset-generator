@@ -36,7 +36,7 @@ Run `flutter pub get` for a Flutter project, or `dart pub get` for a Dart projec
 
 ## Quick start
 
-### 1. Add and declare assets
+### 1. Add assets
 
 For this example, create these files:
 
@@ -44,25 +44,18 @@ For this example, create these files:
 assets/
   images/
     logo.png
+    2.0x/
+      logo.png
     marketing/
       banner.png
   data/
     config.json
 ```
 
-In a Flutter application, declare the directories in `pubspec.yaml` so Flutter
-bundles the files. Include nested directories separately:
-
-```yaml
-flutter:
-  assets:
-    - assets/images/
-    - assets/images/marketing/
-    - assets/data/
-```
-
-The generator scans `assets/` directly. It does not read or filter by
-`pubspec.yaml`, and generating a path does not add the file to Flutter's bundle.
+Flutter only bundles assets declared under `flutter: assets:` in
+`pubspec.yaml`. You don't have to write those entries yourself: the CLI
+reports undeclared folders after every run, and `--sync-pubspec` adds them
+(see [Keeping pubspec.yaml in sync](#keeping-pubspecyaml-in-sync)).
 
 ### 2. Create an asset manager
 
@@ -94,6 +87,13 @@ For continuous, automatic regeneration whenever assets or managers are added, re
 
 ```bash
 dart run lazy_asset_generator --watch
+```
+
+Add `--sync-pubspec` to either command to declare new asset folders in
+`pubspec.yaml` as well:
+
+```bash
+dart run lazy_asset_generator --watch --sync-pubspec
 ```
 
 > **Performance & Portability**: Powered by a native Rust engine via Dart FFI with native OS file events. If the native binary is not present and Cargo is not installed, it automatically and seamlessly falls back to the pure Dart generator with zero configuration.
@@ -176,6 +176,52 @@ Nested relative folders such as `images/marketing`, Windows separators, and
 trailing slashes are supported. Absolute paths, `.` or `..` segments, and glob
 patterns are rejected. Empty configured roots and empty entries in `folders`
 produce generation errors.
+
+## Keeping pubspec.yaml in sync
+
+A file Flutter doesn't bundle fails at runtime with "Unable to load asset",
+even though its accessor compiles. After generating, the CLI compares every
+generated path with `flutter: assets:` and lists the folders that are missing:
+
+```text
+[WARN] pubspec.yaml is missing asset declarations, so Flutter cannot load these assets:
+  - assets/images/marketing/
+Run with --sync-pubspec to add them, or add them under flutter: assets: in /path/to/app/pubspec.yaml.
+```
+
+| Flag | Behavior |
+| --- | --- |
+| *(none)* | Print the warning above. Nothing is written. |
+| `--sync-pubspec` | Append the missing folders to `flutter: assets:`, creating the section if needed. Comments and formatting are kept. Works with `--watch`. |
+| `--check` | Exit with code 1 if any folder is missing, without writing. Use it in CI. |
+
+A folder counts as declared when `flutter: assets:` lists it with a trailing
+`/`, lists each file exactly, or lists it as a flavor entry (`- path: ...`).
+The check runs only for Flutter projects. `build_runner` doesn't run it,
+because builders can't write outside their own outputs.
+
+To catch missing declarations in CI:
+
+```yaml
+# .github/workflows/ci.yml
+- run: dart run lazy_asset_generator --check
+```
+
+## Resolution-aware images
+
+Flutter picks the best match from `2.0x/`, `3.0x/` and other resolution
+folders when you load the base file. The generator does the same: variants
+share the base accessor and appear once in `values`.
+
+```text
+assets/images/logo.png        ┐
+assets/images/2.0x/logo.png   ├─▶ assets.images.logo == 'assets/images/logo.png'
+assets/images/3.0x/logo.png   ┘
+```
+
+Resolution folders don't need their own `pubspec.yaml` entry; declaring
+`assets/images/` covers them. A folder counts as a resolution variant when its
+name is a number followed by `x`, such as `2x` or `1.5x`.
 
 ## Naming and validation
 
