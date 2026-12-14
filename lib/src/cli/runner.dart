@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:lazy_asset_generator/src/cli/pubspec_reporter.dart';
 import 'package:lazy_asset_generator/src/cli/watcher.dart';
 import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
 import 'package:lazy_asset_generator/src/parser/annotation_parser.dart';
@@ -73,12 +74,16 @@ class CliRunner {
       return 1;
     }
 
+    final pubspecReporter = PubspecReporter(projectRoot);
+    pubspecReporter.report(configs);
+
     if (watchMode) {
       final watcher = AssetWatcher(
         projectRoot: projectRoot,
         nativeEngine: _nativeEngine,
         forceDart: forceDart,
         verbose: verbose,
+        pubspecReporter: pubspecReporter,
       );
       await watcher.start();
     }

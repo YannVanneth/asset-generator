@@ -7,6 +7,40 @@ import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+/// Creates a project with [assets] and one recursive manager in `lib/`.
+String _flutterProject(List<String> assets, String pubspec) {
+  final dir = Directory.systemTemp.createTempSync('cli_pubspec_');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  for (final asset in assets) {
+    File(p.join(dir.path, asset))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('x');
+  }
+  File(p.join(dir.path, 'lib', 'assets.dart'))
+    ..createSync(recursive: true)
+    ..writeAsStringSync("""
+import 'package:lazy_asset_generator/lazy_asset_generator.dart';
+part 'assets.g.dart';
+
+@GenerateAssets(folder: 'images', recursive: true)
+class Assets extends _AssetsContext {}
+""");
+  File(p.join(dir.path, 'pubspec.yaml')).writeAsStringSync(pubspec);
+  return dir.path;
+}
+
+/// Runs the CLI executable as a separate process.
+Future<ProcessResult> _runCli(List<String> args) => Process.run(
+  Platform.resolvedExecutable,
+  ['run', 'bin/lazy_asset_generator.dart', ...args],
+);
+
+const _images = [
+  'assets/images/logo.png',
+  'assets/images/2.0x/logo.png',
+  'assets/images/marketing/banner.png',
+];
+
 void main() {
   group('CliRunner', () {
     test('CLI runner performs generation on target project', () async {
@@ -177,6 +211,46 @@ class Assets extends _AssetsContext {}
       expect(generatedFile.readAsStringSync(), equals('// modified'));
 
       watcher.stop();
+    });
+  });
+
+  group('pubspec declarations', () {
+    test('warns about undeclared asset directories', () async {
+      final root = _flutterProject(_images, '''
+name: app
+flutter:
+  assets:
+    - assets/images/
+''');
+      final result = await _runCli(['--path', root, '--force-dart']);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(
+        result.stderr,
+        contains('[WARN] pubspec.yaml is missing asset declarations'),
+      );
+      expect(result.stderr, contains('  - assets/images/marketing/'));
+      expect(result.stderr, isNot(contains('  - assets/images/\n')));
+      expect(result.stderr, isNot(contains('2.0x')));
+    });
+
+    test('stays quiet when every directory is declared', () async {
+      final root = _flutterProject(_images, '''
+name: app
+flutter:
+  assets:
+    - assets/images/
+    - assets/images/marketing/
+''');
+      final result = await _runCli(['--path', root, '--force-dart']);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stderr, isNot(contains('[WARN]')));
+    });
+
+    test('skips the check for Dart-only projects', () async {
+      final root = _flutterProject(_images, 'name: tool\n');
+      final result = await _runCli(['--path', root, '--force-dart']);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stderr, isNot(contains('[WARN]')));
     });
   });
 }
