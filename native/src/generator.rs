@@ -190,6 +190,35 @@ pub fn normalize_folder(folder: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
+/// Whether `name` is a Flutter resolution-variant directory such as `2.0x`.
+fn is_resolution_variant(name: &str) -> bool {
+    let Some(number) = name.strip_suffix('x') else {
+        return false;
+    };
+    let mut parts = number.splitn(2, '.');
+    let whole = parts.next().unwrap_or("");
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    is_digits(whole) && parts.next().map_or(true, is_digits)
+}
+
+/// Drops a resolution-variant directory directly above the file, if any.
+fn fold_resolution_variant<'a>(segments: &[&'a str]) -> Vec<&'a str> {
+    let n = segments.len();
+    if n >= 2 && is_resolution_variant(segments[n - 2]) {
+        let mut folded = segments[..n - 2].to_vec();
+        folded.push(segments[n - 1]);
+        folded
+    } else {
+        segments.to_vec()
+    }
+}
+
+/// The path Flutter uses to load `path`, mirroring `baseAssetPath` in Dart.
+pub fn base_asset_path(path: &str) -> String {
+    let segments: Vec<&str> = path.split('/').collect();
+    fold_resolution_variant(&segments).join("/")
+}
+
 /// Whether every segment of `path` is non-empty and not hidden.
 pub fn is_visible_asset(path: &str) -> bool {
     !path.is_empty()
@@ -280,6 +309,7 @@ pub fn generate_dart_code(
         let mut root = AssetNode::default();
         let expected_prefix = format!("assets/{folder}/");
         let mut seen_paths = HashSet::new();
+        let mut seen_base_paths = HashSet::new();
 
         for asset_path in assets_by_folder.get(folder).into_iter().flatten() {
             if !is_visible_asset(asset_path) || !seen_paths.insert(asset_path.as_str()) {
@@ -297,10 +327,17 @@ pub fn generate_dart_code(
             {
                 return Err(format!("Invalid asset path '{asset_path}'."));
             }
-            if !recursive && segments.len() != 1 {
+            // Flutter picks `2.0x/logo.png` automatically for `logo.png`, so a
+            // resolution variant maps onto its base asset instead of a new group.
+            let base_segments = fold_resolution_variant(&segments);
+            if !recursive && base_segments.len() != 1 {
                 continue;
             }
-            insert_asset(&mut root, asset_path, &segments);
+            let base_path = format!("{expected_prefix}{}", base_segments.join("/"));
+            if !seen_base_paths.insert(base_path.clone()) {
+                continue;
+            }
+            insert_asset(&mut root, &base_path, &base_segments);
         }
 
         if root.is_empty() {
@@ -583,5 +620,51 @@ mod tests {
         assert!(normalize_folder("images/*").is_err());
         assert_eq!(normalize_folder("images//icons/").unwrap(), "images/icons");
         assert!(validate_class_name("class").is_err());
+    }
+
+    #[test]
+    fn test_resolution_variants_fold_into_base_asset() {
+        assert_eq!(
+            base_asset_path("assets/images/2.0x/logo.png"),
+            "assets/images/logo.png"
+        );
+        assert_eq!(
+            base_asset_path("assets/images/3x/logo.png"),
+            "assets/images/logo.png"
+        );
+        assert_eq!(
+            base_asset_path("assets/images/v2.0/logo.png"),
+            "assets/images/v2.0/logo.png"
+        );
+        assert_eq!(
+            base_asset_path("assets/images/2.0/logo.png"),
+            "assets/images/2.0/logo.png"
+        );
+        assert_eq!(
+            base_asset_path("assets/images/.5x/logo.png"),
+            "assets/images/.5x/logo.png"
+        );
+
+        let mut assets = HashMap::new();
+        assets.insert(
+            "images".to_string(),
+            vec![
+                "assets/images/2.0x/logo.png".to_string(),
+                "assets/images/3.0x/logo.png".to_string(),
+                "assets/images/logo.png".to_string(),
+            ],
+        );
+        let output = generate_dart_code(
+            "a.dart",
+            "Assets",
+            &["images".to_string()],
+            &assets,
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(!output.contains("_Images_2"));
+        assert_eq!(output.matches("final String logo").count(), 1);
+        assert_eq!(output.matches("\"assets/images/logo.png\",").count(), 1);
     }
 }

@@ -245,5 +245,56 @@ void main() {
         ),
       );
     });
+
+    test('folds resolution variants into their base asset', () {
+      final source = AssetSourceGenerator.generate(
+        inputFileName: 'asset_manager.dart',
+        contextClassName: 'AppAssets',
+        folders: ['images'],
+        recursive: true,
+        assetsByFolder: const {
+          'images': [
+            'assets/images/2.0x/logo.png',
+            'assets/images/3.0x/logo.png',
+            'assets/images/logo.png',
+            'assets/images/4.0x/hero.png',
+          ],
+        },
+      );
+
+      expect(source, isNot(contains('_Images_2')));
+      expect(
+        source,
+        contains(
+          'class _Images {\n'
+          '  final String hero = AssetPath.images("hero.png");\n'
+          '  final String logo = AssetPath.images("logo.png");\n'
+          '  final List<String> values = const [\n'
+          '    "assets/images/hero.png",\n'
+          '    "assets/images/logo.png",\n'
+          '  ];\n'
+          '}',
+        ),
+      );
+    });
+
+    test('baseAssetPath only drops a variant directory above the file', () {
+      expect(
+        AssetSourceGenerator.baseAssetPath('assets/images/2.0x/logo.png'),
+        'assets/images/logo.png',
+      );
+      expect(
+        AssetSourceGenerator.baseAssetPath('assets/images/3x/logo.png'),
+        'assets/images/logo.png',
+      );
+      for (final path in [
+        'assets/images/logo.png',
+        'assets/images/v2.0/logo.png',
+        'assets/images/2.0/logo.png',
+        'assets/2.0x/images/logo.png',
+      ]) {
+        expect(AssetSourceGenerator.baseAssetPath(path), path);
+      }
+    });
   });
 }
