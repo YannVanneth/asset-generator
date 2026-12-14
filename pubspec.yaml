@@ -7,6 +7,19 @@ homepage: https://github.com/YannVanneth/asset-generator
 repository: https://github.com/YannVanneth/asset-generator
 issue_tracker: https://github.com/YannVanneth/asset-generator/issues
 
+topics:
+  - assets
+  - code-generation
+  - build-runner
+  - flutter
+  - cli
+
+screenshots:
+  - description: >-
+      Annotate a class, get autocomplete for every asset, and keep
+      pubspec.yaml in sync from the CLI.
+    path: doc/screenshot.png
+
 environment:
   sdk: '>=3.8.0 <4.0.0'
 
