@@ -44,11 +44,14 @@ class DartAssetGenerator {
     return config.withFolders(folders);
   }
 
-  /// Scans assets on disk and generates the `.g.dart` file for [config].
-  static String generate({
+  /// Scans the folders of [config] on disk and returns their visible asset
+  /// paths, keyed by normalized folder.
+  ///
+  /// Folders are discovered first when [config] configures none. Throws a
+  /// [FormatException] for invalid or empty folders.
+  static Map<String, List<String>> collectAssets({
     required String projectRoot,
     required AssetConfig config,
-    bool writeToFile = true,
   }) {
     final resolved = resolveFolders(projectRoot: projectRoot, config: config);
     final assetsByFolder = <String, List<String>>{};
@@ -66,17 +69,30 @@ class DartAssetGenerator {
       }
       assetsByFolder[normalizedFolder] = assets;
     }
+    return assetsByFolder;
+  }
+
+  /// Scans assets on disk and generates the `.g.dart` file for [config].
+  static String generate({
+    required String projectRoot,
+    required AssetConfig config,
+    bool writeToFile = true,
+  }) {
+    final assetsByFolder = collectAssets(
+      projectRoot: projectRoot,
+      config: config,
+    );
 
     final code = AssetSourceGenerator.generate(
-      inputFileName: resolved.inputFileName,
-      contextClassName: resolved.className,
+      inputFileName: config.inputFileName,
+      contextClassName: config.className,
       folders: assetsByFolder.keys,
       assetsByFolder: assetsByFolder,
-      recursive: resolved.recursive,
+      recursive: config.recursive,
     );
 
     if (writeToFile) {
-      final outputFile = File(p.join(projectRoot, resolved.outputFilePath));
+      final outputFile = File(p.join(projectRoot, config.outputFilePath));
       outputFile.parent.createSync(recursive: true);
       outputFile.writeAsStringSync(code);
     }
