@@ -1,3 +1,25 @@
+## 1.9.0
+
+### Features
+- The CLI now checks `flutter: assets:` in `pubspec.yaml` after generating
+  and warns about asset folders Flutter would not bundle. It accepts directory,
+  exact-file and flavor entries, and runs only for Flutter projects.
+- Added `--sync-pubspec`, which adds the missing folders to `pubspec.yaml`,
+  keeping comments and formatting. It also works with `--watch`.
+- Added `--check`, which exits with code 1 when folders are missing, for CI.
+
+### Fixes
+- Resolution-variant folders such as `2.0x/` and `3.0x/` no longer generate
+  their own groups (`_Images_2`). Variants share the base accessor and appear
+  once in `values`, matching how Flutter loads them. Both engines apply the
+  rule.
+
+### Package
+- Added pub.dev topics and a screenshot.
+- The published archive no longer includes local `graphify-out/` files,
+  which 1.8.1 shipped by mistake.
+- Added `yaml` and `yaml_edit` as dependencies.
+
 ## 1.8.1
 
 ### Fixes

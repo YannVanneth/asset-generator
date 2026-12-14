@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:lazy_asset_generator/src/cli/pubspec_reporter.dart';
 import 'package:lazy_asset_generator/src/cli/watcher.dart';
 import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
 import 'package:lazy_asset_generator/src/parser/annotation_parser.dart';
@@ -14,6 +15,8 @@ class CliRunner {
     var watchMode = false;
     var forceDart = false;
     var verbose = false;
+    var syncPubspec = false;
+    var checkPubspec = false;
     var projectRoot = Directory.current.path;
 
     for (var i = 0; i < args.length; i++) {
@@ -22,6 +25,10 @@ class CliRunner {
         watchMode = true;
       } else if (arg == '--force-dart') {
         forceDart = true;
+      } else if (arg == '--sync-pubspec') {
+        syncPubspec = true;
+      } else if (arg == '--check') {
+        checkPubspec = true;
       } else if (arg == '--verbose' || arg == '-v') {
         verbose = true;
       } else if (arg.startsWith('--path=')) {
@@ -41,6 +48,13 @@ class CliRunner {
         _printHelp();
         return 1;
       }
+    }
+
+    if (checkPubspec && (syncPubspec || watchMode)) {
+      stderr.writeln(
+        '[ERROR] --check cannot be combined with --sync-pubspec or --watch.',
+      );
+      return 1;
     }
 
     final libDir = Directory(p.join(projectRoot, 'lib'));
@@ -73,12 +87,22 @@ class CliRunner {
       return 1;
     }
 
+    final pubspecReporter = PubspecReporter(
+      projectRoot,
+      syncPubspec: syncPubspec,
+    );
+    final pubspec = pubspecReporter.report(configs);
+    if (checkPubspec && pubspec != null && !pubspec.isComplete) {
+      return 1;
+    }
+
     if (watchMode) {
       final watcher = AssetWatcher(
         projectRoot: projectRoot,
         nativeEngine: _nativeEngine,
         forceDart: forceDart,
         verbose: verbose,
+        pubspecReporter: pubspecReporter,
       );
       await watcher.start();
     }
@@ -123,11 +147,14 @@ Lazy Asset Generator CLI
 Usage: dart run lazy_asset_generator [options]
 
 Options:
-  -w, --watch        Start continuous file watcher daemon
-      --force-dart   Force pure Dart engine (bypass Rust FFI)
-  -v, --verbose      Enable detailed logs
-      --path <path>  Target project root (defaults to current directory)
-  -h, --help         Show this help message
+  -w, --watch          Start continuous file watcher daemon
+      --sync-pubspec   Add undeclared asset folders to pubspec.yaml
+      --check          Exit with code 1 if pubspec.yaml is missing asset
+                       folders (for CI; cannot be used with --watch)
+      --force-dart     Force pure Dart engine (bypass Rust FFI)
+  -v, --verbose        Enable detailed logs
+      --path <path>    Target project root (defaults to current directory)
+  -h, --help           Show this help message
 ''');
   }
 }

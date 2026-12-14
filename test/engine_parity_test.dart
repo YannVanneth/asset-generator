@@ -79,6 +79,27 @@ const _cases = [
     folders: [],
     recursive: true,
   ),
+  _Case('resolution variants fold into base asset', [
+    'images/logo.png',
+    'images/2.0x/logo.png',
+    'images/3.0x/logo.png',
+  ], recursive: true),
+  _Case('variant without base asset', [
+    'images/1.5x/only.png',
+    'images/3x/only.png',
+  ], recursive: true),
+  _Case('nested variants', [
+    'images/icons/home.png',
+    'images/icons/2.0x/home.png',
+  ], recursive: true),
+  _Case('non-variant numeric folders stay groups', [
+    'images/v2.0/logo.png',
+    'images/2.0/logo.png',
+  ], recursive: true),
+  _Case('variants ignored when not recursive', [
+    'images/logo.png',
+    'images/2.0x/logo.png',
+  ]),
   _Case('rejects inherited member', ['images/hash-code.png']),
   _Case('rejects values member', ['images/values.json']),
   _Case('rejects values directory', ['images/values/a.png'], recursive: true),

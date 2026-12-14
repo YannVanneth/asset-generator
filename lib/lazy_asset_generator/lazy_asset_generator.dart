@@ -175,6 +175,14 @@ class AssetSourceGenerator {
   /// Throws a [FormatException] for empty, absolute, traversing or glob paths.
   static String normalizeFolder(String folder) => _normalizeFolder(folder);
 
+  /// The path Flutter uses to load [path], dropping a resolution-variant
+  /// directory such as `2.0x/` directly above the file.
+  ///
+  /// `assets/images/2.0x/logo.png` becomes `assets/images/logo.png`; any
+  /// other path is returned unchanged.
+  static String baseAssetPath(String path) =>
+      _foldResolutionVariant(path.split('/')).join('/');
+
   /// Whether [path] is visible, meaning no segment is empty or hidden.
   static bool isVisibleAsset(String path) => _isVisibleAsset(path);
 
@@ -199,6 +207,7 @@ class AssetSourceGenerator {
       final root = _AssetNode();
       final expectedPrefix = 'assets/$folder/';
       final seenPaths = <String>{};
+      final seenBasePaths = <String>{};
       for (final assetPath in assetsByFolder[folder] ?? const <String>[]) {
         if (!_isVisibleAsset(assetPath)) continue;
         if (!seenPaths.add(assetPath)) continue;
@@ -215,8 +224,13 @@ class AssetSourceGenerator {
         )) {
           throw FormatException("Invalid asset path '$assetPath'.");
         }
-        if (!recursive && segments.length != 1) continue;
-        _insertAsset(root, assetPath, segments);
+        // Flutter picks `2.0x/logo.png` automatically for `logo.png`, so a
+        // resolution variant maps onto its base asset instead of a new group.
+        final baseSegments = _foldResolutionVariant(segments);
+        if (!recursive && baseSegments.length != 1) continue;
+        final basePath = '$expectedPrefix${baseSegments.join('/')}';
+        if (!seenBasePaths.add(basePath)) continue;
+        _insertAsset(root, basePath, baseSegments);
       }
       if (root.isEmpty) {
         throw FormatException(
@@ -497,6 +511,17 @@ class _AssetFile {
   _AssetFile(this.assetPath, this.relativePath);
 
   String get path => p.basename(assetPath);
+}
+
+/// Directory names Flutter treats as resolution variants, such as `2.0x`.
+final _resolutionVariant = RegExp(r'^\d+(\.\d+)?x$');
+
+List<String> _foldResolutionVariant(List<String> segments) {
+  if (segments.length < 2 ||
+      !_resolutionVariant.hasMatch(segments[segments.length - 2])) {
+    return segments;
+  }
+  return [...segments.take(segments.length - 2), segments.last];
 }
 
 /// Member generated on every helper class that lists all of its asset paths.
