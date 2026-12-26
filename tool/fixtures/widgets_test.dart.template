@@ -18,7 +18,10 @@ void main() {
     expect(Assets.images.logo.provider, provider);
     expect(Assets.images.logo.width, 1);
     expect(Assets.images.logo.height, 1);
+    expect(Assets.images.logo.aspectRatio, 1.0);
     expect(Assets.images.logo.size, greaterThan(0));
+    expect(Assets.images.logo.hash, AssetHashes.imagesLogo);
+    expect(Assets.images.logo.hash, hasLength(12));
     expect(Assets.icons.icon.isSvg, isTrue);
     expect(Assets.images.logo.ext, 'png');
     expect(Assets.images.find('logo')?.path, provider.assetName);
@@ -32,6 +35,12 @@ void main() {
     expect(await loader.base64('config'), base64Encode(utf8.encode('{"n":3}')));
     expect(await loader.dataUri('config'), startsWith('data:'));
     expect(Assets.images.logo().errorBuilder, isNull);
+    for (final invalidSize in [0.0, -1.0, double.nan, double.infinity]) {
+      expect(() => Assets.images.logo.thumbnail(invalidSize), throwsArgumentError);
+    }
+    for (final invalidFps in [0, -5, 1001]) {
+      expect(() => Assets.loading.animate(fps: invalidFps), throwsArgumentError);
+    }
   });
 
   testWidgets('raster, SVG, theme, fallback, button and thumbnail', (
@@ -81,6 +90,17 @@ void main() {
     );
     await tester.tap(find.byTooltip('Action'));
     expect(taps, 1);
+
+    final context = tester.element(find.byType(Column));
+    await expectLater(
+      Assets.images.preload(context, concurrency: 0),
+      throwsArgumentError,
+    );
+    await expectLater(
+      Assets.images.preload(context, concurrency: -1),
+      throwsArgumentError,
+    );
+    await tester.runAsync(() => Assets.images.preload(context, concurrency: 2));
   });
 
   testWidgets('gallery and animation dispose cleanly', (tester) async {

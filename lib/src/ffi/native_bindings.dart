@@ -178,12 +178,14 @@ class NativeAssetEngine {
     required String projectRoot,
     required AssetConfig config,
     bool writeToFile = true,
+    bool verify = false,
     bool forceDart = false,
     AssetBatch? batch,
   }) => DartAssetGenerator.generate(
     projectRoot: projectRoot,
     config: config,
     writeToFile: writeToFile,
+    verify: verify,
     batch: batch,
     render: config.standalone != null || forceDart || !isAvailable
         ? null

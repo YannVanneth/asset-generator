@@ -95,5 +95,22 @@ dependencies:
         throwsA(isA<FormatException>()),
       );
     });
+
+    test('handles a non-map pubspec root in check and addDeclarations', () {
+      final root = _project('- not\n- a\n- map\n');
+      expect(PubspecAssets.check(root, _assets), isNull);
+      expect(
+        () => PubspecAssets.addDeclarations(p.join(root, 'pubspec.yaml'), [
+          'assets/images/',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('not a YAML map'),
+          ),
+        ),
+      );
+    });
   });
 }

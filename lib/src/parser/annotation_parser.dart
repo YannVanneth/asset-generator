@@ -56,7 +56,12 @@ class AnnotationParser {
   static List<AssetConfig> parseFile(String path) {
     final file = File(path);
     if (!file.existsSync()) return const [];
-    final text = file.readAsStringSync();
+    final String text;
+    try {
+      text = file.readAsStringSync();
+    } on FileSystemException {
+      return const [];
+    }
     if (!text.contains('GenerateAssets') ||
         text.startsWith(StandaloneOptions.marker)) {
       return const [];
@@ -104,15 +109,27 @@ class AnnotationParser {
 
   static List<AssetConfig> project(String root) {
     final managers = scanDirectory(p.join(root, 'lib'));
-    if (managers.isNotEmpty ||
-        !Directory(p.join(root, 'assets')).existsSync()) {
+    if (managers.isNotEmpty) {
       return managers;
     }
+    final hasPubspec = File(p.join(root, 'pubspec.yaml')).existsSync();
+    final hasDefaultAssets = Directory(p.join(root, 'assets')).existsSync();
+    if (!hasPubspec && !hasDefaultAssets) {
+      return const [];
+    }
     final options = StandaloneOptions.read(root);
+    final hasAnyRoot = options.assetsDirs.any(
+      (dir) => Directory(p.join(root, dir)).existsSync(),
+    );
+    final hasFonts =
+        options.flutter && options.fonts && options.declaredFonts.isNotEmpty;
+    if (!hasAnyRoot && !hasFonts) {
+      return const [];
+    }
     return [
       AssetConfig(
-        targetFilePath: StandaloneOptions.output,
-        outputFilePath: StandaloneOptions.output,
+        targetFilePath: options.outputPath,
+        outputFilePath: options.outputPath,
         className: options.className,
         folders: const [],
         recursive: true,

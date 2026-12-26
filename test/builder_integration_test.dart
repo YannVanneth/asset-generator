@@ -335,6 +335,14 @@ flutter:
       ),
       "declaration '_AssetManagerContext'",
     ),
+    'zero maxImageSizeKB': (
+      manager("folder: 'images', maxImageSizeKB: 0"),
+      'maxImageSizeKB',
+    ),
+    'negative maxImageSizeKB': (
+      manager("folder: 'images', maxImageSizeKB: -5"),
+      'maxImageSizeKB',
+    ),
   };
   for (final entry in invalidCases.entries) {
     test('reports ${entry.key} at the annotation source', () async {

@@ -7,8 +7,28 @@
   widgets, lookup and search, Flutter asset loading and image helpers.
 - Standalone projects can configure aliases, package paths, variants, brand
   selection, typed enums, frame animation and a separate development gallery.
-- Added configurable image size warnings. The CLI watcher caches folder scans
-  and file metadata, and reloads options after pubspec changes.
+- Added configurable image size warnings (`maxImageSizeKB`), image pixel dimension
+  budgets (`maxImageDimensions`), and general asset size budgets (`maxAssetSizeKB`).
+  The CLI watcher caches folder scans and file metadata, and reloads options after
+  pubspec changes.
+- Added configurable standalone layouts (`assets_dir`, `output`, `gallery_output`,
+  root-level files under `assets/`, and `collision_strategy: keep_extension`).
+- Added typed font family constants (`AssetFonts` / `Assets.fonts`), fragment shader
+  helpers (`AssetShader` + `flutter: shaders:` check/sync), auto-detected
+  `vector_graphics` (`AssetVec` for `.vec` and `vector_graphics_compiler` transforms),
+  SVG hygiene checks (`viewBox`, `<script>`, embedded raster `<image>`), `aspectRatio`
+  metadata, and bounded concurrent `preload(context, concurrency: ...)`.
+- Added custom extension `wrappers:` and `implements:` interface configuration in
+  `pubspec.yaml` so any file type (Rive, Lottie, audio, PDF, ML models, etc.) can map
+  to user-defined Dart/Flutter classes.
+- Added compile-time SHA-256 `AssetHashes` constants (`hashes: true | full`),
+  deterministic JSON `manifest:` output, and the read-only `--audit` command for
+  byte-identical duplicates, unused asset detection, and folder size breakdowns.
+- Added CI and pubspec safety tooling: `--verify` (read-only freshness check),
+  `--fatal-warnings`, `--format=github|json`, `--dry-run`, broken pubspec asset/font
+  diagnostics, `--flavor` / `--platform` target checks, smart `--sync-pubspec` for
+  mixed included/excluded folders, `--workspace` monorepo support, and built-in
+  `--generate-variants` and `--optimize` image CLI tools.
 
 - Generate accessor documentation for asset paths, supported image dimensions,
   inspected file sizes and resolution variants. Existing string accessors keep

@@ -159,6 +159,16 @@ class DataAssets extends _DataAssetsContext {}
         contains('abstract class _DataAssetsContext'),
       );
     });
+
+    test('rejects invalid CLI arguments and missing lib directory', () async {
+      final runner = CliRunner();
+      expect(await runner.run(['--path']), 1);
+      expect(await runner.run(['--unknown-flag']), 1);
+
+      final emptyDir = Directory.systemTemp.createTempSync('cli_no_lib_');
+      addTearDown(() => emptyDir.deleteSync(recursive: true));
+      expect(await runner.run(['--path', emptyDir.path]), 1);
+    });
   });
 
   group('asset exclusions', () {

@@ -21,5 +21,6 @@ lazy_asset_generator:
   brands: true
   gallery: true
   animation: true
+  hashes: true
   enums:
     icons: AppIcon

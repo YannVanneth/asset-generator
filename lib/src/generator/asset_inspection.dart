@@ -3,14 +3,32 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as image;
 import 'package:lazy_asset_generator/src/generator/resolution_variant.dart';
+import 'package:lazy_asset_generator/src/generator/sha256.dart';
 import 'package:path/path.dart' as p;
 
 /// Metadata for one generation. Never retains image buffers or decoded JSON.
 class AssetInspection {
   final int? maxImageSizeKB;
-  AssetInspection({this.maxImageSizeKB}) {
+  final int? maxImageDimensions;
+  final int? maxAssetSizeKB;
+  final bool computeHash;
+
+  AssetInspection({
+    this.maxImageSizeKB,
+    this.maxImageDimensions,
+    this.maxAssetSizeKB,
+    this.computeHash = false,
+  }) {
     if ((maxImageSizeKB ?? 1) <= 0) {
       throw const FormatException('maxImageSizeKB must be a positive integer.');
+    }
+    if ((maxImageDimensions ?? 1) <= 0) {
+      throw const FormatException(
+        'maxImageDimensions must be a positive integer.',
+      );
+    }
+    if ((maxAssetSizeKB ?? 1) <= 0) {
+      throw const FormatException('maxAssetSizeKB must be a positive integer.');
     }
   }
 
@@ -22,6 +40,12 @@ class AssetInspection {
     final info = _entries[path];
     if (info == null) return null;
     return (info.length, info.dimensions?.$1, info.dimensions?.$2);
+  }
+
+  String? hashOf(String path, {bool full = false}) {
+    final digest = _entries[path]?.hash;
+    if (digest == null) return null;
+    return full ? digest : digest.substring(0, 12);
   }
 
   /// Merge a single file inspection before comparing resolution variants.
@@ -39,15 +63,29 @@ class AssetInspection {
     '.bmp': 'BMP',
   };
 
-  static bool needsContent(String path) {
+  static bool needsContent(
+    String path, {
+    bool computeHash = false,
+    bool hasAssetSizeLimit = false,
+  }) {
+    if (computeHash || hasAssetSizeLimit) return true;
     final ext = p.posix.extension(path).toLowerCase();
-    return ext == '.json' || _formats.containsKey(ext);
+    return ext == '.json' || ext == '.svg' || _formats.containsKey(ext);
   }
 
   void inspect(String path, Uint8List bytes) {
     final ext = p.posix.extension(path).toLowerCase();
     final format = _formats[ext];
-    final info = _entries[path] = _Info(bytes.length);
+    final info = _entries[path] = _Info(
+      bytes.length,
+      hash: computeHash ? sha256Hex(bytes) : null,
+    );
+    final assetLimit = maxAssetSizeKB;
+    if (assetLimit != null && bytes.length > assetLimit * 1024) {
+      warnings.add(
+        '$path is ${bytes.length} bytes and exceeds the $assetLimit KiB asset limit.',
+      );
+    }
     final limit = maxImageSizeKB;
     if (format != null && limit != null && bytes.length > limit * 1024) {
       warnings.add(
@@ -75,6 +113,10 @@ class AssetInspection {
       }
       return;
     }
+    if (ext == '.svg') {
+      _inspectSvg(path, bytes);
+      return;
+    }
     if (format == null) return;
     final actual = _signature(bytes);
     if (actual != null && actual != format) {
@@ -85,12 +127,55 @@ class AssetInspection {
       final header = image.findDecoderForNamedImage(path)?.startDecode(bytes);
       if (header != null && header.width > 0 && header.height > 0) {
         info.dimensions = (header.width, header.height);
+        final maxDim = maxImageDimensions;
+        if (maxDim != null &&
+            (header.width > maxDim || header.height > maxDim)) {
+          warnings.add(
+            '$path is ${header.width} × ${header.height} px and exceeds the $maxDim px image dimension limit.',
+          );
+        }
         return;
       }
     } on image.ImageException {
       // Use a consistent diagnostic for invalid and truncated headers.
     }
     warnings.add('$path: invalid or unsupported $format header.');
+  }
+
+  void _inspectSvg(String path, Uint8List bytes) {
+    final String source;
+    try {
+      source = utf8.decode(bytes);
+    } on FormatException catch (error) {
+      warnings.add('$path: invalid UTF-8 SVG. ${error.message}');
+      return;
+    }
+    final openTag = RegExp(
+      r'<svg\b[^>]*>',
+      caseSensitive: false,
+    ).firstMatch(source);
+    final hasClose =
+        RegExp(r'</svg\s*>', caseSensitive: false).hasMatch(source) ||
+        (openTag != null && openTag.group(0)!.endsWith('/>'));
+    if (openTag == null || !hasClose) {
+      warnings.add('$path: invalid or malformed SVG markup.');
+      return;
+    }
+    final tag = openTag.group(0)!;
+    if (!RegExp(r'\bviewBox\s*=', caseSensitive: false).hasMatch(tag)) {
+      warnings.add(
+        '$path: SVG is missing a viewBox attribute, which may break scaling.',
+      );
+    }
+    if (RegExp(r'<script\b', caseSensitive: false).hasMatch(source)) {
+      warnings.add('$path: SVG contains a <script> tag.');
+    }
+    if (RegExp(
+      r'<image\b[^>]*data:image/',
+      caseSensitive: false,
+    ).hasMatch(source)) {
+      warnings.add('$path: SVG embeds a raster bitmap via <image>.');
+    }
   }
 
   static String? _signature(Uint8List bytes) {
@@ -154,10 +239,48 @@ class AssetInspection {
       ].join(' · ');
     }
   }
+
+  /// Renders a deterministic JSON-serializable asset manifest.
+  Map<String, Object?> toManifest(
+    Iterable<String> paths, {
+    bool fullHash = false,
+  }) {
+    final groups = <String, List<String>>{};
+    for (final path in paths.toSet().toList()..sort()) {
+      final base = foldResolutionVariant(path.split('/')).join('/');
+      final variants = groups.putIfAbsent(base, () => []);
+      if (path != base) variants.add(path);
+    }
+    final manifest = <String, Object?>{};
+    for (final base in groups.keys.toList()..sort()) {
+      final info = _entries[base];
+      final variants = <String, Object?>{};
+      for (final variant in groups[base]!..sort()) {
+        final label = p.posix.basename(p.posix.dirname(variant));
+        final vInfo = _entries[variant];
+        variants[label] = {
+          'path': variant,
+          if (vInfo?.hash != null) 'hash': hashOf(variant, full: fullHash),
+          if (vInfo != null) 'size': vInfo.length,
+          if (vInfo?.dimensions != null) 'width': vInfo!.dimensions!.$1,
+          if (vInfo?.dimensions != null) 'height': vInfo!.dimensions!.$2,
+        };
+      }
+      manifest[base] = {
+        if (info?.hash != null) 'hash': hashOf(base, full: fullHash),
+        if (info != null) 'size': info.length,
+        if (info?.dimensions != null) 'width': info!.dimensions!.$1,
+        if (info?.dimensions != null) 'height': info!.dimensions!.$2,
+        if (variants.isNotEmpty) 'variants': variants,
+      };
+    }
+    return manifest;
+  }
 }
 
 class _Info {
   final int length;
+  final String? hash;
   (int, int)? dimensions;
-  _Info(this.length);
+  _Info(this.length, {this.hash});
 }

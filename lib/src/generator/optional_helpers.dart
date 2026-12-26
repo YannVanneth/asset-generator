@@ -1,12 +1,10 @@
 part of 'standalone_generator.dart';
 
 extension _OptionalHelpers on StandaloneGenerator {
-  void _renderExtras(StringBuffer out, bool images, bool svg) {
-    if (options.variants && (images || svg)) {
+  void _renderExtras(StringBuffer out, bool images, bool vectors) {
+    if (options.variants && (images || vectors)) {
       out.writeln('const _variants = <String, AssetGraphic>{');
-      for (final path in _types.keys.where(
-        (path) => _types[path] != 'String',
-      )) {
+      for (final path in _types.keys.where((path) => _types[path]!.isGraphic)) {
         out.writeln('  ${_constants[path]}: ${_value(path)},');
       }
       out.writeln('};');
@@ -22,14 +20,21 @@ extension _OptionalHelpers on StandaloneGenerator {
         );
       }
       _claim(_topLevel, name, 'enum $folder');
-      final group = _groups['assets/$folder/'];
+      final group = _findGroupForFolder(folder);
       if (group == null || group.files.isEmpty) {
         throw FormatException(
-          'Enum $name needs files directly in assets/$folder/.',
+          'Enum $name needs files directly in ${options.assetsDirs.first}/$folder/.',
         );
       }
+      for (final path in group.files.values) {
+        if (!_types[path]!.isConst) {
+          throw FormatException(
+            'Enum $name cannot include non-const wrapper for $path.',
+          );
+        }
+      }
       final graphical = group.files.values.every(
-        (path) => _types[path] != 'String',
+        (path) => _types[path]!.isGraphic,
       );
       out.writeln('enum $name {');
       group.files.forEach((key, path) {
@@ -51,28 +56,53 @@ extension _OptionalHelpers on StandaloneGenerator {
     });
   }
 
+  _Group? _findGroupForFolder(String folder) {
+    final clean = folder.replaceAll(r'\', '/');
+    final direct = _groups['$clean/'];
+    if (direct != null) return direct;
+    for (final dir in options.assetsDirs) {
+      final candidate = _groups['$dir/$clean/'];
+      if (candidate != null) return candidate;
+    }
+    return null;
+  }
+
   void _renderBrands(StringBuffer out) {
-    final root = _groups['assets/brands/'];
-    final standard = _groups['assets/brands/default/'];
+    final root = _findGroupForFolder('brands');
+    final standard = _findGroupForFolder('brands/default');
     if (root == null || standard == null || standard.files.isEmpty) {
       throw const FormatException(
         'Brand selection requires assets/brands/default/ with direct files.',
       );
+    }
+    for (final group in root.children.values) {
+      for (final path in group.files.values) {
+        if (!_types[path]!.isConst) {
+          throw FormatException(
+            'Brand selection requires const wrappers; $path uses a non-const wrapper.',
+          );
+        }
+      }
     }
     out.writeln('class AssetBrand {');
     out.writeln(
       '  const AssetBrand(${standard.files.keys.map((key) => 'this.$key').join(', ')});',
     );
     standard.files.forEach(
-      (key, path) => out.writeln('  final ${_types[path]} $key;'),
+      (key, path) => out.writeln('  final ${_types[path]!.dartType} $key;'),
     );
     out.writeln('}\nconst _brands = <String,AssetBrand>{');
     for (final group in root.children.values) {
-      final brand = group.prefix.split('/')[2];
+      final segments = group.prefix
+          .split('/')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final brand = segments.last;
       out.writeln('  ${_literal(brand)}: AssetBrand(');
       standard.files.forEach((key, path) {
         final other = group.files[key];
-        if (other == null || _types[other] != _types[path]) {
+        if (other == null ||
+            _types[other]!.dartType != _types[path]!.dartType) {
           throw FormatException('Brand $brand requires $key matching $path.');
         }
         out.writeln('    ${_value(other)},');
@@ -89,30 +119,50 @@ extension _OptionalHelpers on StandaloneGenerator {
 extension GalleryGenerator on StandaloneGenerator {
   /// Optional, separate library. The application never imports it implicitly.
   String gallery(Map<String, String> docs) {
+    final relativeAssetsImport = p.posix.relative(
+      options.outputPath,
+      from: p.posix.dirname(options.galleryOutputPath),
+    );
+    final escapedImport = relativeAssetsImport
+        .replaceAll(r'\', r'\\')
+        .replaceAll("'", r"\'")
+        .replaceAll(r'$', r'\$');
     final out = StringBuffer()
       ..writeln(StandaloneOptions.marker)
       ..writeln("import 'package:flutter/material.dart';")
       ..writeln("import 'package:flutter/services.dart';")
-      ..writeln("import 'assets.dart' as gen;")
+      ..writeln("import '$escapedImport' as gen;")
       ..writeln('const _items = <String, (gen.AssetGraphic, String, String)>{');
     var found = false;
+    final multiRoot = options.assetsDirs.length > 1;
     for (final group in _groups.values) {
       group.files.forEach((name, path) {
-        if (_types[path] == 'String') return;
+        if (!_types[path]!.isGraphic) return;
         found = true;
-        final folders = group.prefix
+        final segments = group.prefix
             .split('/')
-            .skip(1)
             .where((s) => s.isNotEmpty)
+            .toList();
+        final folderParts = multiRoot ? segments : segments.skip(1);
+        final folders = folderParts
             .map((s) => _identifier(s, folder: true))
             .join('.');
         final getter = '${options.className}.$folders.$name';
         final ref = 'gen.${_constants[path]}';
         out.writeln(
-          '  $ref: (gen.${_types[path]}($ref), ${_literal(getter)}, ${_literal(docs[path]!)}),',
+          '  $ref: (gen.${_types[path]!.dartType}($ref), ${_literal(getter)}, ${_literal(docs[path]!)}),',
         );
       });
     }
+    _rootFiles.forEach((name, path) {
+      if (!_types[path]!.isGraphic) return;
+      found = true;
+      final getter = '${options.className}.$name';
+      final ref = 'gen.${_constants[path]}';
+      out.writeln(
+        '  $ref: (gen.${_types[path]!.dartType}($ref), ${_literal(getter)}, ${_literal(docs[path]!)}),',
+      );
+    });
     if (!found) {
       throw const FormatException(
         'The Flutter gallery requires at least one supported image.',

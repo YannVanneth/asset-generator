@@ -5,6 +5,8 @@ import 'package:lazy_asset_generator/src/cli/runner.dart';
 import 'package:lazy_asset_generator/src/cli/watcher.dart';
 import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
 import 'package:lazy_asset_generator/src/generator/asset_inspection.dart';
+import 'package:lazy_asset_generator/src/generator/standalone_generator.dart';
+import 'package:lazy_asset_generator/src/generator/standalone_options.dart';
 import 'package:lazy_asset_generator/src/parser/annotation_parser.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -204,4 +206,255 @@ lazy_asset_generator:
       expect(output(), isNot(contains('get renamed')));
     },
   );
+
+  group('standalone configuration and helper errors', () {
+    test('rejects invalid lazy_asset_generator pubspec settings', () async {
+      final invalidPubspecs = <String, String>{
+        'unknown option key': '''
+name: consumer
+lazy_asset_generator:
+  unknown_flag: true
+''',
+        'non-boolean package': '''
+name: consumer
+lazy_asset_generator:
+  package: 'yes'
+''',
+        'package without valid package name': '''
+name: 123-invalid
+lazy_asset_generator:
+  package: true
+''',
+        'package without name': '''
+lazy_asset_generator:
+  package: true
+''',
+        'zero maxImageSizeKB': '''
+name: consumer
+lazy_asset_generator:
+  maxImageSizeKB: 0
+''',
+        'negative maxImageSizeKB': '''
+name: consumer
+lazy_asset_generator:
+  maxImageSizeKB: -10
+''',
+        'malformed yaml': 'name: consumer\nlazy_asset_generator: [unclosed\n',
+        'wrong option type': '''
+name: consumer
+lazy_asset_generator:
+  exclude: 123
+''',
+        'non-map pubspec root': '- item1\n- item2\n',
+      };
+
+      for (final entry in invalidPubspecs.entries) {
+        write('pubspec.yaml', entry.value);
+        expect(
+          () => StandaloneOptions.read(root.path),
+          throwsA(isA<FormatException>()),
+          reason: entry.key,
+        );
+        expect(await run(), 1, reason: entry.key);
+      }
+    });
+
+    test(
+      'refuses to overwrite symlinked output or handwritten gallery',
+      () async {
+        final outside = File(p.join(root.path, 'outside.dart'))
+          ..writeAsStringSync('// outside');
+        Directory(p.join(root.path, 'lib', 'gen')).createSync(recursive: true);
+        final fileLink = Link(p.join(root.path, 'lib', 'gen', 'assets.dart'))
+          ..createSync(outside.path);
+        expect(await run(), 1);
+        expect(outside.readAsStringSync(), '// outside');
+        fileLink.deleteSync();
+
+        // Symlinked lib/gen directory
+        Directory(p.join(root.path, 'lib', 'gen')).deleteSync();
+        final targetDir = Directory(p.join(root.path, 'outside_gen'))
+          ..createSync();
+        final dirLink = Link(p.join(root.path, 'lib', 'gen'))
+          ..createSync(targetDir.path);
+        expect(await run(), 1);
+        dirLink.deleteSync();
+
+        // Handwritten gallery file
+        write('pubspec.yaml', '''
+name: consumer
+dependencies:
+  flutter: {sdk: flutter}
+lazy_asset_generator:
+  gallery: true
+''');
+        write('assets/images/logo.png', '');
+        write('lib/gen/asset_gallery.dart', '// handwritten gallery');
+        expect(await run(), 1);
+        expect(
+          file('lib/gen/asset_gallery.dart').readAsStringSync(),
+          '// handwritten gallery',
+        );
+      },
+    );
+
+    test('rejects invalid class_name, root-level assets, and bad aliases', () {
+      for (final badClass in ['assets', 'class', 'AssetPaths', '1Assets']) {
+        write(
+          'pubspec.yaml',
+          'name: consumer\nlazy_asset_generator:\n  class_name: $badClass\n',
+        );
+        final inspection = AssetInspection()..finish(['assets/data/a.txt']);
+        expect(
+          () => StandaloneGenerator(
+            StandaloneOptions.read(root.path),
+          ).generate(inspection),
+          throwsA(isA<FormatException>()),
+          reason: 'class_name: $badClass',
+        );
+      }
+
+      write('pubspec.yaml', 'name: consumer\n');
+      final rootAssetInspection = AssetInspection()
+        ..finish(['assets/root_file.txt']);
+      final rootCode = StandaloneGenerator(
+        StandaloneOptions.read(root.path),
+      ).generate(rootAssetInspection);
+      expect(
+        rootCode,
+        contains('static const String rootFile = AssetPaths.rootFile;'),
+      );
+
+      // Root-level file colliding with a folder name is still rejected.
+      final rootCollision = AssetInspection()
+        ..finish(['assets/data.txt', 'assets/data/config.json']);
+      expect(
+        () => StandaloneGenerator(
+          StandaloneOptions.read(root.path),
+        ).generate(rootCollision),
+        throwsA(isA<FormatException>()),
+      );
+
+      for (final badAlias in ['Uppercase', '1invalid', 'class']) {
+        write('pubspec.yaml', '''
+name: consumer
+lazy_asset_generator:
+  aliases:
+    data/config.json: $badAlias
+''');
+        final inspection = AssetInspection()
+          ..finish(['assets/data/config.json']);
+        expect(
+          () => StandaloneGenerator(
+            StandaloneOptions.read(root.path),
+          ).generate(inspection),
+          throwsA(isA<FormatException>()),
+          reason: 'alias: $badAlias',
+        );
+      }
+    });
+
+    test('rejects invalid enum configurations and member collisions', () async {
+      final invalidEnumCases = <String, String>{
+        'lowercase enum name': '''
+name: consumer
+lazy_asset_generator:
+  enums:
+    data: docEnum
+''',
+        'keyword enum name': '''
+name: consumer
+lazy_asset_generator:
+  enums:
+    data: class
+''',
+        'reserved type enum name': '''
+name: consumer
+lazy_asset_generator:
+  enums:
+    data: AssetPaths
+''',
+        'enum name colliding with root class': '''
+name: consumer
+lazy_asset_generator:
+  enums:
+    data: Assets
+''',
+        'enum targeting missing folder': '''
+name: consumer
+lazy_asset_generator:
+  enums:
+    missing: MissingIcon
+''',
+      };
+
+      for (final entry in invalidEnumCases.entries) {
+        write('pubspec.yaml', entry.value);
+        expect(await run(), 1, reason: entry.key);
+      }
+
+      // Folder with only nested files (no direct files)
+      write('assets/nested/sub/item.txt', 'x');
+      write('pubspec.yaml', '''
+name: consumer
+lazy_asset_generator:
+  enums:
+    nested: NestedEnum
+''');
+      expect(await run(), 1);
+
+      // Enum member colliding with index / path / widget / asset
+      for (final reservedMember in ['index', 'path', 'widget', 'asset']) {
+        final folder = 'enum_$reservedMember';
+        write('assets/$folder/$reservedMember.txt', 'x');
+        write('pubspec.yaml', '''
+name: consumer
+lazy_asset_generator:
+  enums:
+    $folder: MyEnum
+''');
+        expect(await run(), 1, reason: 'enum member: $reservedMember');
+      }
+    });
+
+    test(
+      'rejects missing default brand, missing brand asset, and type mismatch',
+      () async {
+        write('pubspec.yaml', '''
+name: consumer
+dependencies:
+  flutter: {sdk: flutter}
+lazy_asset_generator:
+  brands: true
+''');
+        // No assets/brands/ folder at all
+        expect(await run(), 1);
+
+        // Default brand exists but has only nested files, no direct files
+        write('assets/brands/default/nested/logo.png', '');
+        expect(await run(), 1);
+
+        // Default brand has logo.png, other brand is missing logo
+        write('assets/brands/default/logo.png', '');
+        write('assets/brands/other/banner.png', '');
+        expect(await run(), 1);
+
+        // Other brand has logo.txt (String) instead of raster image (AssetRaster)
+        write('assets/brands/other/logo.txt', 'not an image');
+        expect(await run(), 1);
+      },
+    );
+
+    test('rejects gallery when no supported images exist', () async {
+      write('pubspec.yaml', '''
+name: consumer
+dependencies:
+  flutter: {sdk: flutter}
+lazy_asset_generator:
+  gallery: true
+''');
+      // Only assets/data/config.json exists (no raster or enabled SVG images)
+      expect(await run(), 1);
+    });
+  });
 }

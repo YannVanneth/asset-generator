@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:lazy_asset_generator/src/cli/pubspec_reporter.dart';
 import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
 import 'package:lazy_asset_generator/src/generator/dart_asset_generator.dart';
+import 'package:lazy_asset_generator/src/generator/standalone_options.dart';
 import 'package:lazy_asset_generator/src/parser/annotation_parser.dart';
 import 'package:path/path.dart' as p;
 
@@ -21,6 +22,11 @@ class AssetWatcher {
   final _watched = <String>{};
   final _results = <AssetConfig, AssetBatch>{};
   List<AssetConfig>? _configs;
+  List<String> _assetRoots = const ['assets'];
+  Set<String> _ignoredOutputs = const {
+    StandaloneOptions.defaultOutput,
+    StandaloneOptions.defaultGalleryOutput,
+  };
   Timer? _debounceTimer;
   final Completer<void> _doneCompleter = Completer<void>();
   final List<StreamSubscription> _subscriptions = [];
@@ -33,30 +39,58 @@ class AssetWatcher {
     this.pubspecReporter,
   });
 
-  /// Starts watching `assets/` and `lib/`.
+  void _refreshWatchMetadata() {
+    try {
+      final options = StandaloneOptions.read(projectRoot);
+      _assetRoots = options.assetsDirs;
+      _ignoredOutputs = {
+        options.outputPath,
+        options.galleryOutputPath,
+        if (options.manifestPath != null) options.manifestPath!,
+      };
+    } catch (_) {
+      _assetRoots = const ['assets'];
+      _ignoredOutputs = const {
+        StandaloneOptions.defaultOutput,
+        StandaloneOptions.defaultGalleryOutput,
+      };
+    }
+  }
+
+  /// Starts watching configured asset roots and `lib/`.
   Future<void> start() async {
+    _refreshWatchMetadata();
+    final rootLabel = _assetRoots.map((d) => '$d/').join(', ');
     stdout.writeln(
-      '[WATCH] Watching assets/ and lib/ for changes... (Press Ctrl+C to stop)',
+      '[WATCH] Watching $rootLabel and lib/ for changes... (Press Ctrl+C to stop)',
     );
 
     _subscriptions.add(
       Directory(projectRoot).watch().listen((event) {
         final name = p.basename(event.path);
         final target = event is FileSystemMoveEvent ? event.destination : null;
-        if (name == 'pubspec.yaml' ||
-            name == 'assets' ||
-            (target != null &&
-                ['pubspec.yaml', 'assets'].contains(p.basename(target)))) {
+        final topRoots = {
+          'pubspec.yaml',
+          for (final dir in _assetRoots) dir.split('/').first,
+        };
+        if (topRoots.contains(name) ||
+            (target != null && topRoots.contains(p.basename(target)))) {
           _onFileSystemEvent(event);
         }
       }),
     );
-    final assetsDir = Directory(p.join(projectRoot, 'assets'));
-    if (assetsDir.existsSync()) {
-      _watchRecursively(assetsDir);
-    } else {
+
+    var foundAny = false;
+    for (final dirName in _assetRoots) {
+      final assetsDir = Directory(p.join(projectRoot, dirName));
+      if (assetsDir.existsSync()) {
+        foundAny = true;
+        _watchRecursively(assetsDir);
+      }
+    }
+    if (!foundAny) {
       stdout.writeln(
-        '[WATCH WARNING] assets/ directory not found in $projectRoot.',
+        '[WATCH WARNING] $rootLabel directory not found in $projectRoot.',
       );
     }
 
@@ -105,6 +139,9 @@ class AssetWatcher {
     _queue(event.path, event.type == FileSystemEvent.create);
   }
 
+  bool _isUnderAssetRoot(String relative) =>
+      _assetRoots.any((dir) => relative == dir || relative.startsWith('$dir/'));
+
   void _queue(String path, bool created) {
     final eventPath = p.normalize(path);
     final relative = p
@@ -116,8 +153,7 @@ class AssetWatcher {
             FileSystemEntityType.directory) {
       _watchRecursively(Directory(eventPath));
     }
-    if (relative == 'lib/gen/assets.dart' ||
-        relative == 'lib/gen/asset_gallery.dart') {
+    if (_ignoredOutputs.contains(relative)) {
       return;
     }
     if (relative.startsWith('lib/') &&
@@ -140,9 +176,14 @@ class AssetWatcher {
     _changed.clear();
 
     try {
-      if (changed.any((path) => !path.startsWith('assets/'))) {
+      if (changed.any((path) => !_isUnderAssetRoot(path))) {
         _configs = null;
         _results.clear();
+        _refreshWatchMetadata();
+        for (final dirName in _assetRoots) {
+          final dir = Directory(p.join(projectRoot, dirName));
+          if (dir.existsSync()) _watchRecursively(dir);
+        }
       }
       final configs = _configs ??= AnnotationParser.project(projectRoot);
       final batch = AssetBatch();

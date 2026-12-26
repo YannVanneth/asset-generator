@@ -64,7 +64,7 @@ const imageBaseSource = r'''
 abstract class AssetGraphic {
   const AssetGraphic(this.path);
   final String path;
-  bool get isSvg => ext == 'svg';
+  bool get isSvg => ext == 'svg' || ext == 'vec';
   String get name => path.split('/').last;
   String get stem => name.substring(0, name.lastIndexOf('.'));
   String get ext => name.substring(name.lastIndexOf('.') + 1).toLowerCase();
@@ -87,6 +87,17 @@ extension AssetMetadata on AssetGraphic {
   int? get size => _metadata[path]?.$1;
   int? get width => _metadata[path]?.$2;
   int? get height => _metadata[path]?.$3;
+  double? get aspectRatio {
+    final w = width;
+    final h = height;
+    return w != null && h != null && h > 0 ? w / h : null;
+  }
+}
+''';
+
+const hashMetadataSource = r'''
+extension AssetHashMetadata on AssetGraphic {
+  String? get hash => _hashes[path];
 }
 ''';
 
@@ -132,10 +143,16 @@ class AssetRaster extends AssetGraphic {
 }
 
 extension AssetPreloading<T> on AssetGroup<T> {
-  Future<void> preload(_ui.BuildContext context) async {
-    for (final path in values) {
+  Future<void> preload(_ui.BuildContext context, {int concurrency = 4}) async {
+    if (concurrency <= 0) throw ArgumentError.value(concurrency, 'concurrency');
+    final rasters = values.where(_rasterPath).toList();
+    for (var i = 0; i < rasters.length; i += concurrency) {
       if (!context.mounted) return;
-      if (_rasterPath(path)) await _ui.precacheImage(_ui.AssetImage(path), context);
+      final end = _math.min(i + concurrency, rasters.length);
+      await Future.wait([
+        for (var j = i; j < end; j++)
+          _ui.precacheImage(_ui.AssetImage(rasters[j]), context),
+      ]);
     }
   }
 }
@@ -156,5 +173,32 @@ class AssetSvg extends AssetGraphic {
       colorFilter: color == null ? null : _ui.ColorFilter.mode(color, _ui.BlendMode.srcIn),
       errorBuilder: fallback == null ? null : (context, error, stack) =>
           fallback(width: width, height: height, fit: fit, semanticLabel: semanticLabel, color: color));
+}
+''';
+
+const vecSource = r'''
+class AssetVec extends AssetGraphic {
+  const AssetVec(super.path);
+
+  @override
+  _vg.VectorGraphic call({double? width, double? height, _ui.BoxFit fit = _ui.BoxFit.contain,
+      String? semanticLabel, _ui.Color? color, AssetGraphic? fallback}) =>
+    _vg.VectorGraphic(
+      loader: _vg.AssetBytesLoader(path),
+      width: width,
+      height: height,
+      fit: fit,
+      semanticsLabel: semanticLabel,
+      colorFilter: color == null ? null : _ui.ColorFilter.mode(color, _ui.BlendMode.srcIn),
+    );
+}
+''';
+
+const shaderSource = r'''
+class AssetShader {
+  const AssetShader(this.path);
+  final String path;
+  String get name => path.split('/').last;
+  Future<_dartUi.FragmentProgram> load() => _dartUi.FragmentProgram.fromAsset(path);
 }
 ''';

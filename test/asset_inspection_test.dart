@@ -130,4 +130,19 @@ void main() {
     expect(generate(false), output.readAsStringSync());
     expect(batch.warnings, isEmpty);
   });
+
+  test('rejects non-positive maxImageSizeKB values', () {
+    for (final limit in [0, -1, -100]) {
+      expect(
+        () => AssetInspection(maxImageSizeKB: limit),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('maxImageSizeKB'),
+          ),
+        ),
+      );
+    }
+  });
 }

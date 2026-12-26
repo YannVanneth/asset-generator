@@ -89,13 +89,40 @@ lazy_asset_generator:
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `metadata` | true | Set false to skip raster inspection and omit metadata getters. A configured size budget still requires inspecting raster files. |
-| `maxImageSizeKB` | unset | Warn above the configured limit in KiB. |
+| `assets_dir` | `assets` | String or list of root asset directories to scan (e.g., `['assets', 'res']`). Root-level files directly inside an asset dir become top-level getters on `Assets`. |
+| `output` | `lib/gen/assets.dart` | Custom relative `.dart` output path. Protected against overwriting handwritten files and symlinks. |
+| `gallery_output` | `lib/gen/asset_gallery.dart` | Custom relative `.dart` path for the optional debug gallery. |
+| `collision_strategy` | `error` | Set to `keep_extension` to disambiguate colliding sibling files (`logo.png` + `logo.svg` → `logoPng` / `logoSvg`). |
+| `metadata` | true | Set false to skip raster inspection and omit metadata getters (`.size`, `.width`, `.height`, `.aspectRatio`). |
+| `maxImageSizeKB` | unset | Warn above the configured image size limit in KiB. |
+| `maxImageDimensions` | unset | Warn when an image width or height exceeds the configured pixel limit. |
+| `maxAssetSizeKB` | unset | Warn when any asset file exceeds the configured size limit in KiB. |
+| `hashes` | false | Set `true` (`short`, 12-char SHA-256) or `full` (64-char) to emit `AssetHashes` constants and `.hash` metadata. |
+| `manifest` | false | Set `true` (`asset_manifest.json`) or a custom `.json` path to emit a deterministic asset manifest. |
 | `package` | false | Prefix generated paths with `packages/<pubspec name>/` for shared Flutter packages. |
+| `fonts` | true | Emit `AssetFonts` (and `Assets.fonts` when no `assets/fonts/` folder exists) from `flutter: fonts:` in `pubspec.yaml`. |
+| `shaders` | true | Emit `AssetShader` (`FragmentProgram.fromAsset`) for `.frag` files and check/sync `flutter: shaders:`. |
+| `wrappers` | unset | Map any file extension (e.g., `.riv`, `.lottie`, `.mp3`, `.pdf`) to a custom class `{type, import, constructor, const}`. |
+| `implements` | unset | Make generated `AssetGraphic` classes implement a custom interface `{type, import}`. |
 | `variants` | false | Select sibling files by suffix, falling back to the original. Use `.themed(context)` for `_dark` and `_light`, `.localized(context)` for `_km`, `_en_US` and similar, and `.adaptive()` for `_web`, `_ios` or other platform names. Use `.variant('disabled')`, `.active()` or `.toggle(selected: true)` for state. |
 | `brands` | false | Generate `Assets.brands.forName('other').logo()` from direct files under `assets/brands/default/` and sibling brands. Unknown brands use the default. Each brand must supply matching members. |
 | `animation` | false | Play numbered files in a raster group with `Assets.loading.animate(fps: 24, repeat: true)`. |
-| `gallery` | false | Generate a separate `lib/gen/asset_gallery.dart` for a debug screen. Import it explicitly and use `AssetGallery()` to search, preview and copy paths and accessors. Keep that import out of production entry points. |
+| `gallery` | false | Generate a separate debug gallery library. Import it explicitly and use `AssetGallery()` to search, preview and copy paths and accessors. Keep that import out of production entry points. |
+
+When `vector_graphics` (or `vector_graphics_compiler` in `flutter: assets: transformers:`) is configured, `.vec` and transformed `.svg` assets automatically emit callable `AssetVec` (`VectorGraphic` + `AssetBytesLoader`) widgets.
+
+### CLI toolkit flags
+
+```sh
+dart run lazy_asset_generator --verify                  # Read-only CI freshness & pubspec check
+dart run lazy_asset_generator --fatal-warnings          # Fail CI on any warning
+dart run lazy_asset_generator --audit                   # Detect duplicates, unused assets & folder sizes
+dart run lazy_asset_generator --workspace               # Run across Dart Pub Workspace packages
+dart run lazy_asset_generator --sync-pubspec --dry-run  # Preview pubspec changes without writing
+dart run lazy_asset_generator --check --flavor prod --platform ios
+dart run lazy_asset_generator --generate-variants       # Downscale 3.0x/ -> 2.0x/ & 1.0x
+dart run lazy_asset_generator --optimize --replace      # Losslessly compress PNG / re-encode JPEG
+```
 
 Enums use direct files in the chosen folder. For example, `icons/home.svg`
 generates `AppIcon.home.path` and, when all members support widgets,

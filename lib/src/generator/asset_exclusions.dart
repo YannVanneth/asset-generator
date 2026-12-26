@@ -1,15 +1,20 @@
 import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 
-/// Matches normalized project paths against globs relative to assets/.
+/// Matches normalized project paths against globs relative to configured asset roots.
 class AssetExclusions {
   final List<Glob> _patterns;
   final Set<String>? recordMatches;
 
-  AssetExclusions(Iterable<String> patterns, {this.recordMatches})
-    : _patterns = patterns.map(_compile).toList();
+  AssetExclusions(
+    Iterable<String> patterns, {
+    this.recordMatches,
+    List<String> roots = const ['assets'],
+  }) : _patterns = [
+         for (final pattern in patterns) ..._compile(pattern, roots),
+       ];
 
-  static Glob _compile(String pattern) {
+  static List<Glob> _compile(String pattern, List<String> roots) {
     if (pattern.trim().isEmpty ||
         pattern.startsWith('/') ||
         pattern.split('/').contains('..')) {
@@ -17,7 +22,14 @@ class AssetExclusions {
         "Invalid exclude pattern '$pattern'. Use a glob relative to assets/.",
       );
     }
-    return Glob('assets/$pattern', context: p.posix);
+    final compiled = <Glob>[];
+    for (final root in roots) {
+      compiled.add(Glob('$root/$pattern', context: p.posix));
+    }
+    if (roots.any((root) => root != 'assets')) {
+      compiled.add(Glob(pattern, context: p.posix));
+    }
+    return compiled;
   }
 
   bool matches(String path) {

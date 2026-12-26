@@ -17,6 +17,7 @@ class AssetBatch {
   final paths = <String>{};
   final excluded = <String>{};
   final warnings = <String>{};
+  final staleOutputs = <String>[];
 }
 
 /// One cache per watched manager. Paths are project-relative POSIX keys.
@@ -56,6 +57,24 @@ class DartAssetGenerator {
     AssetExclusions exclusions,
     AssetScanCache? cache,
   ) {
+    final standalone = config.standalone;
+    if (standalone != null) {
+      final byRoot = <String, List<String>>{};
+      for (final dirName in standalone.assetsDirs) {
+        final rootDir = Directory(p.join(projectRoot, dirName));
+        if (!rootDir.existsSync()) continue;
+        final files = _visibleFiles(
+          projectRoot,
+          rootDir,
+          recursive: true,
+          cache: cache,
+          exclusions: exclusions,
+        );
+        if (files.isNotEmpty) byRoot[dirName] = files;
+      }
+      return byRoot;
+    }
+
     final folders = <String, List<String>>{};
     final assetsDir = Directory(p.join(projectRoot, 'assets'));
     if (assetsDir.existsSync()) {
@@ -74,7 +93,7 @@ class DartAssetGenerator {
       }
     }
 
-    if (folders.isEmpty && config.standalone == null) {
+    if (folders.isEmpty) {
       throw FormatException(
         "No asset folders were found for '${config.className}'. "
         'Configure folder/folders or add files under assets/.',
@@ -97,7 +116,12 @@ class DartAssetGenerator {
     Set<String>? excluded,
     AssetScanCache? cache,
   }) {
-    final exclusions = AssetExclusions(config.exclude, recordMatches: excluded);
+    final roots = config.standalone?.assetsDirs ?? const ['assets'];
+    final exclusions = AssetExclusions(
+      config.exclude,
+      recordMatches: excluded,
+      roots: roots,
+    );
     if (config.folders.isEmpty) {
       return _discover(projectRoot, config, exclusions, cache);
     }
@@ -125,11 +149,12 @@ class DartAssetGenerator {
     return assetsByFolder;
   }
 
-  /// Scans assets on disk and generates the `.g.dart` file for [config].
+  /// Scans assets on disk and generates the `.g.dart` or standalone file for [config].
   static String generate({
     required String projectRoot,
     required AssetConfig config,
     bool writeToFile = true,
+    bool verify = false,
     AssetBatch? batch,
     AssetRenderer? render,
   }) {
@@ -141,11 +166,30 @@ class DartAssetGenerator {
     );
     final paths = assets.values.expand((files) => files).toSet();
     final standalone = config.standalone;
-    final inspection = AssetInspection(maxImageSizeKB: config.maxImageSizeKB);
-    for (final path in paths.where(AssetInspection.needsContent)) {
+    final computeHash =
+        standalone?.hashes != null || standalone?.manifestPath != null;
+    final maxDimensions = standalone?.maxImageDimensions;
+    final maxAssetSizeKB = standalone?.maxAssetSizeKB;
+    final inspection = AssetInspection(
+      maxImageSizeKB: config.maxImageSizeKB,
+      maxImageDimensions: maxDimensions,
+      maxAssetSizeKB: maxAssetSizeKB,
+      computeHash: computeHash,
+    );
+    for (final path in paths.where(
+      (p) => AssetInspection.needsContent(
+        p,
+        computeHash: computeHash,
+        hasAssetSizeLimit: maxAssetSizeKB != null,
+      ),
+    )) {
       if (standalone?.metadata == false &&
           config.maxImageSizeKB == null &&
-          !path.toLowerCase().endsWith('.json')) {
+          maxDimensions == null &&
+          maxAssetSizeKB == null &&
+          !computeHash &&
+          !path.toLowerCase().endsWith('.json') &&
+          !path.toLowerCase().endsWith('.svg')) {
         continue;
       }
       final cache = batch?.cache;
@@ -160,6 +204,9 @@ class DartAssetGenerator {
             path,
             () => AssetInspection(
               maxImageSizeKB: config.maxImageSizeKB,
+              maxImageDimensions: maxDimensions,
+              maxAssetSizeKB: maxAssetSizeKB,
+              computeHash: computeHash,
             )..inspect(path, File(p.join(projectRoot, path)).readAsBytesSync()),
           ),
         );
@@ -170,21 +217,44 @@ class DartAssetGenerator {
     final code = library != null
         ? library.generate(inspection)
         : (render ?? renderDart)(config, assets, inspection.documentation);
-    if (writeToFile) {
+
+    final outputs = <String, String>{config.outputFilePath: code};
+    final dartOutputs = <String>{config.outputFilePath};
+    if (standalone != null && standalone.gallery) {
+      outputs[standalone.galleryOutputPath] = library!.gallery(
+        inspection.documentation,
+      );
+      dartOutputs.add(standalone.galleryOutputPath);
+    }
+    if (standalone != null && standalone.manifestPath != null) {
+      final manifest = inspection.toManifest(
+        paths,
+        fullHash: standalone.hashes == 'full',
+      );
+      outputs[standalone.manifestPath!] =
+          '${const JsonEncoder.withIndent('  ').convert(manifest)}\n';
+    }
+
+    if (verify) {
+      for (final entry in outputs.entries) {
+        final file = File(p.join(projectRoot, entry.key));
+        if (!_matchesDisk(file, entry.value)) {
+          batch?.staleOutputs.add(entry.key);
+        }
+      }
+    } else if (writeToFile) {
       if (standalone != null) {
-        StandaloneOptions.checkOutput(projectRoot, StandaloneOptions.output);
-        if (standalone.gallery) {
+        for (final path in outputs.keys) {
           StandaloneOptions.checkOutput(
             projectRoot,
-            StandaloneOptions.galleryOutput,
-          );
-          _writeIfChanged(
-            File(p.join(projectRoot, StandaloneOptions.galleryOutput)),
-            library!.gallery(inspection.documentation),
+            path,
+            requireMarker: dartOutputs.contains(path),
           );
         }
       }
-      _writeIfChanged(File(p.join(projectRoot, config.outputFilePath)), code);
+      for (final entry in outputs.entries) {
+        _writeIfChanged(File(p.join(projectRoot, entry.key)), entry.value);
+      }
     }
     batch?.paths.addAll(paths);
     batch?.warnings.addAll(inspection.warnings);
@@ -204,20 +274,22 @@ class DartAssetGenerator {
     documentation: documentation,
   );
 
-  static void _writeIfChanged(File output, String code) {
+  static bool _matchesDisk(File output, String code) {
+    if (!output.existsSync()) return false;
     final bytes = utf8.encode(code);
-    if (output.existsSync() && output.lengthSync() == bytes.length) {
-      final previous = output.readAsBytesSync();
-      if (previous.length == bytes.length) {
-        var index = 0;
-        while (index < bytes.length && previous[index] == bytes[index]) {
-          index++;
-        }
-        if (index == bytes.length) return;
-      }
+    if (output.lengthSync() != bytes.length) return false;
+    final previous = output.readAsBytesSync();
+    if (previous.length != bytes.length) return false;
+    for (var i = 0; i < bytes.length; i++) {
+      if (previous[i] != bytes[i]) return false;
     }
+    return true;
+  }
+
+  static void _writeIfChanged(File output, String code) {
+    if (_matchesDisk(output, code)) return;
     output.parent.createSync(recursive: true);
-    output.writeAsBytesSync(bytes);
+    output.writeAsBytesSync(utf8.encode(code));
   }
 
   /// Visible files under [dir] as project-relative POSIX paths, sorted.
