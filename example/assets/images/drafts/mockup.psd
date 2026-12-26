@@ -1,0 +1,1 @@
+Draft source artwork excluded by @GenerateAssets(exclude: ['images/drafts/**', '**.psd']).

@@ -16,4 +16,5 @@ dev_dependencies:
 flutter:
   assets:
     - assets/images/marketing/
+    - assets/icons/
     - assets/data/
