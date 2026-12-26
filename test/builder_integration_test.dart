@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:build/build.dart';
 import 'package:build_test/build_test.dart';
+import 'package:image/image.dart' as image;
 import 'package:lazy_asset_generator/builder.dart';
 import 'package:source_gen/builder.dart';
 import 'package:source_gen/source_gen.dart';
@@ -62,6 +63,123 @@ class _CompanionGenerator extends Generator {
 }
 
 void main() {
+  test(
+    'image byte limits produce warnings without breaking generation',
+    () async {
+      final logs = <String>[];
+      final result = await build({
+        _input: manager("folder: 'images', maxImageSizeKB: 1"),
+        'app|assets/images/logo.png': List<int>.filled(1025, 0),
+      }, logs: logs);
+      expect(result.succeeded, isTrue);
+      expect(logs.join('\n'), contains('1025 bytes and exceeds the 1 KiB'));
+    },
+  );
+
+  test(
+    'emits hover docs and diagnostics only for visible, included files',
+    () async {
+      final logs = <String>[];
+      final png = image.encodePng(image.Image(width: 4, height: 6));
+      final result = await build(
+        {
+          _input: manager("recursive: true, exclude: ['**/draft.json']"),
+          'app|assets/images/logo.png': png,
+          'app|assets/images/2.0x/logo.png': png,
+          'app|assets/data/config.json': '{',
+          'app|assets/data/draft.json': 'invalid',
+          'app|assets/data/.hidden.json': 'invalid',
+        },
+        logs: logs,
+        outputs: {
+          _fragment: decodedMatches(
+            allOf(
+              contains('/// `assets/images/logo.png` · 4 × 6 px'),
+              contains('Variants: 2.0x'),
+              contains('final String config'),
+            ),
+          ),
+        },
+      );
+      expect(result.succeeded, isTrue);
+      final warnings = logs.join('\n');
+      expect(warnings, contains('Expected 8 × 12 px'));
+      expect(warnings, contains('config.json: invalid JSON at line 1'));
+      expect(warnings, isNot(contains('draft.json')));
+      expect(warnings, isNot(contains('.hidden.json')));
+    },
+  );
+
+  test('reports bundle problems while still generating accessors', () async {
+    final logs = <String>[];
+    final result = await build(
+      {
+        _input: manager("recursive: true, exclude: ['**.psd']"),
+        'app|pubspec.yaml': '''
+name: app
+flutter:
+  assets:
+    - assets/Images/
+    - assets/drafts/
+''',
+        'app|assets/images/logo.png': '',
+        'app|assets/images/2.0x/logo.png': '',
+        'app|assets/images/marketing/banner.png': '',
+        'app|assets/drafts/notes.psd': '',
+      },
+      logs: logs,
+      outputs: {_fragment: decodedMatches(contains('final String logo'))},
+    );
+    expect(result.succeeded, isTrue);
+    final warnings = logs.join('\n');
+    expect(
+      warnings,
+      contains(
+        "lib/manager.dart: pubspec.yaml case mismatch: 'assets/Images/' should be 'assets/images/'",
+      ),
+    );
+    expect(warnings, contains("Add '- assets/images/marketing/'"));
+    expect(warnings, contains("Excluded 'assets/drafts/notes.psd'"));
+    expect('case mismatch'.allMatches(warnings), hasLength(1));
+  });
+
+  test('declared variants and bare Dart projects generate quietly', () async {
+    for (final yaml in [
+      'name: app',
+      'name: app\nflutter:\n  assets:\n    - assets/images/logo.png',
+    ]) {
+      final logs = <String>[];
+      final result = await build({
+        _input: manager("folder: 'images', recursive: true"),
+        'app|pubspec.yaml': yaml,
+        'app|assets/images/2.0x/logo.png': '',
+      }, logs: logs);
+      expect(result.succeeded, isTrue);
+      expect(logs.join('\n'), isNot(contains('Missing asset declaration')));
+    }
+  });
+
+  test('filters globs before discovery and identifier validation', () async {
+    final result = await build(
+      {
+        _input: manager("recursive: true, exclude: ['drafts/**', '**.psd']"),
+        'app|assets/images/logo.png': '',
+        'app|assets/images/logo.psd': '',
+        'app|assets/drafts/nested/example.png': '',
+      },
+      outputs: {
+        _fragment: decodedMatches(
+          allOf(
+            contains('logo.png'),
+            isNot(contains('psd')),
+            isNot(contains('drafts')),
+          ),
+        ),
+      },
+    );
+    expect(result.succeeded, isTrue);
+  });
+
   test(
     'explicit folder produces a declaration fragment without part directive',
     () async {

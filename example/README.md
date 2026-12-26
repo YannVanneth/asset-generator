@@ -26,3 +26,11 @@ AssetManager().images.marketing.banner;
 AssetManager().data.config;
 AssetManager().images.values; // every image path, variants folded in
 ```
+
+## Standalone Flutter example
+
+In a Flutter app without annotated managers, copy this example’s asset folders
+and run `dart run lazy_asset_generator --sync-pubspec`. In `lib/main.dart`,
+import `gen/assets.dart` to use `Assets.images.marketing.banner(width: 120)`
+and `await Assets.load.json(Assets.data.config)`. The existing example above
+continues to exercise the annotation-based workflow.

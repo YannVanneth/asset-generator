@@ -1,3 +1,33 @@
+## 1.10.0
+
+- The CLI now creates `lib/gen/assets.dart` in projects with asset folders and
+  no annotated manager. It preserves existing annotated workflows and refuses
+  to overwrite handwritten standalone output.
+- Added static asset groups, constant paths, callable raster and optional SVG
+  widgets, lookup and search, Flutter asset loading and image helpers.
+- Standalone projects can configure aliases, package paths, variants, brand
+  selection, typed enums, frame animation and a separate development gallery.
+- Added configurable image size warnings. The CLI watcher caches folder scans
+  and file metadata, and reloads options after pubspec changes.
+
+- Generate accessor documentation for asset paths, supported image dimensions,
+  inspected file sizes and resolution variants. Existing string accessors keep
+  their types and names.
+- Warn about malformed JSON, empty inspected files, image header problems and
+  incorrectly sized resolution variants during generation. Added `image` as a
+  generator dependency.
+- Share one asset listing between inspection, rendering and pubspec checks.
+  Both CLI renderers skip unchanged writes. Older native libraries fall back
+  to Dart until rebuilt. The watcher releases signal listeners on shutdown.
+
+- Flutter projects now receive automatic warnings during code generation
+  for undeclared folders, case mismatches in pubspec paths and excluded files
+  that Flutter may still bundle. The builder leaves the pubspec unchanged.
+
+- Added optional `@GenerateAssets(exclude: ['drafts/**', '**.psd'])` patterns
+  for the CLI, watcher, and `build_runner`. Pubspec checks and sync use the
+  filtered paths.
+
 ## 1.9.0
 
 ### Features

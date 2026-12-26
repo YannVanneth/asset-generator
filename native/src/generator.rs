@@ -99,7 +99,7 @@ pub fn sanitize_identifier(input: &str) -> String {
 
     let mut name = format!("{first}{rest}");
 
-    if name.chars().next().map_or(false, |c| c.is_ascii_digit()) {
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
         name = format!("_{name}");
     }
 
@@ -198,7 +198,7 @@ fn is_resolution_variant(name: &str) -> bool {
     let mut parts = number.splitn(2, '.');
     let whole = parts.next().unwrap_or("");
     let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    is_digits(whole) && parts.next().map_or(true, is_digits)
+    is_digits(whole) && parts.all(is_digits)
 }
 
 /// Drops a resolution-variant directory directly above the file, if any.
@@ -292,6 +292,26 @@ pub fn generate_dart_code(
     recursive: bool,
     include_part: bool,
 ) -> Result<String, String> {
+    generate_with_docs(
+        input_file_name,
+        context_class_name,
+        folders,
+        assets_by_folder,
+        recursive,
+        include_part,
+        &HashMap::new(),
+    )
+}
+
+pub fn generate_with_docs(
+    input_file_name: &str,
+    context_class_name: &str,
+    folders: &[String],
+    assets_by_folder: &HashMap<String, Vec<String>>,
+    recursive: bool,
+    include_part: bool,
+    docs: &HashMap<String, String>,
+) -> Result<String, String> {
     validate_class_name(context_class_name)?;
     let mut normalized_folders: Vec<String> = folders
         .iter()
@@ -377,7 +397,7 @@ pub fn generate_dart_code(
     output.push_str("}\n\n");
 
     for folder in &normalized_folders {
-        render_node(&mut output, &trees[folder], folder, &[]);
+        render_node(&mut output, &trees[folder], folder, &[], docs);
     }
 
     Ok(output)
@@ -509,7 +529,13 @@ fn record_class_name(
     Ok(())
 }
 
-fn render_node(output: &mut String, node: &AssetNode, folder: &str, path_segments: &[&str]) {
+fn render_node(
+    output: &mut String,
+    node: &AssetNode,
+    folder: &str,
+    path_segments: &[&str],
+    docs: &HashMap<String, String>,
+) {
     let class_name = class_name_for(folder, path_segments);
     output.push_str(&format!("class {class_name} {{\n"));
 
@@ -525,6 +551,9 @@ fn render_node(output: &mut String, node: &AssetNode, folder: &str, path_segment
     sorted_files.sort_by(|a, b| a.asset_path.cmp(&b.asset_path));
     let method = sanitize_identifier(folder);
     for file in sorted_files {
+        if let Some(doc) = docs.get(&file.asset_path) {
+            output.push_str(&format!("  /// {doc}\n"));
+        }
         output.push_str(&format!(
             "  final String {} = AssetPath.{method}(\"{}\");\n",
             sanitize_identifier(&file.file_name),
@@ -544,7 +573,7 @@ fn render_node(output: &mut String, node: &AssetNode, folder: &str, path_segment
     for (child_name, child_node) in &node.children {
         let mut child_path = path_segments.to_vec();
         child_path.push(child_name);
-        render_node(output, child_node, folder, &child_path);
+        render_node(output, child_node, folder, &child_path, docs);
     }
 }
 

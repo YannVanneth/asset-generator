@@ -50,6 +50,13 @@ class GenerateAssets {
   /// A list of folder names under `assets/` to scan (e.g. `["icons", "images", "json"]`).
   final List<String> folders;
 
+  /// Case-sensitive file globs relative to `assets/`, such as
+  /// `['images/drafts/**', '**.psd']`. Use forward slashes on all platforms.
+  final List<String> exclude;
+
+  /// Warn for raster images above this size in KiB during generation.
+  final int? maxImageSizeKB;
+
   /// Optional override for the generated context class name.
   final String className;
 
@@ -69,6 +76,8 @@ class GenerateAssets {
   const GenerateAssets({
     this.folder = '',
     this.folders = const [],
+    this.exclude = const [],
+    this.maxImageSizeKB,
     this.className = '',
     this.recursive = false,
   });

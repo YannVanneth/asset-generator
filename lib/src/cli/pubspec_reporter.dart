@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:lazy_asset_generator/src/generator/dart_asset_generator.dart';
-import 'package:lazy_asset_generator/src/parser/annotation_parser.dart';
 import 'package:lazy_asset_generator/src/pubspec/pubspec_assets.dart';
 
 /// Checks generated assets against `pubspec.yaml` and reports undeclared
@@ -19,46 +18,19 @@ class PubspecReporter {
 
   PubspecReporter(this.projectRoot, {this.syncPubspec = false});
 
-  /// Every visible asset path the [configs] generate accessors for.
-  ///
-  /// Configs whose folders cannot be scanned are skipped: generation has
-  /// already reported those errors.
-  List<String> assetPaths(List<AssetConfig> configs) {
-    final paths = <String>{};
-    for (final config in configs) {
-      try {
-        final assets = DartAssetGenerator.collectAssets(
-          projectRoot: projectRoot,
-          config: config,
-        );
-        for (final folderPaths in assets.values) {
-          paths.addAll(folderPaths);
-        }
-      } on FormatException {
-        continue;
-      }
-    }
-    return paths.toList()..sort();
-  }
-
-  /// Checks [configs] and returns the result, or `null` for projects that
-  /// are not Flutter projects.
-  PubspecAssets? check(List<AssetConfig> configs) =>
-      PubspecAssets.check(projectRoot, assetPaths(configs));
-
-  /// Checks [configs] and prints any undeclared directories, or adds them to
-  /// `pubspec.yaml` when [syncPubspec] is set.
+  /// Check the same paths used for generation, without rescanning the tree.
   ///
   /// A pubspec that cannot be parsed or written is reported and otherwise
   /// ignored, so it never fails generation. Returns the final check result,
   /// if any.
-  PubspecAssets? report(
-    List<AssetConfig> configs, {
-    bool onlyOnChange = false,
-  }) {
+  PubspecAssets? report(AssetBatch batch, {bool onlyOnChange = false}) {
     PubspecAssets? result;
     try {
-      result = check(configs);
+      final paths = batch.paths;
+      final excluded = batch.excluded.difference(paths);
+      PubspecAssets? check() =>
+          PubspecAssets.check(projectRoot, paths, excluded: excluded);
+      result = check();
       if (syncPubspec && result != null && !result.isComplete) {
         final added = PubspecAssets.addDeclarations(
           result.pubspecPath,
@@ -67,16 +39,14 @@ class PubspecReporter {
         for (final directory in added) {
           stdout.writeln('[INFO] Added $directory to pubspec.yaml');
         }
-        result = check(configs);
+        result = check();
       }
     } on FormatException catch (error) {
       stderr.writeln('[WARN] Skipped the pubspec.yaml check: ${error.message}');
-      return null;
     } on FileSystemException catch (error) {
       stderr.writeln('[WARN] Could not update pubspec.yaml: ${error.message}');
-      return null;
     }
-    warn(result, onlyOnChange: onlyOnChange);
+    warn(result, batch.warnings, onlyOnChange: onlyOnChange);
     return result;
   }
 
@@ -84,19 +54,25 @@ class PubspecReporter {
   ///
   /// With [onlyOnChange], nothing is printed when the same directories were
   /// reported last time.
-  void warn(PubspecAssets? result, {bool onlyOnChange = false}) {
-    final key = result == null || result.isComplete
-        ? ''
-        : result.missingDirectories.join('\n');
+  void warn(
+    PubspecAssets? result,
+    Set<String> diagnostics, {
+    bool onlyOnChange = false,
+  }) {
+    final warnings = {...diagnostics, ...?result?.warnings}.toList()..sort();
+    final key = [...?result?.missingDirectories, ...warnings].join('\n');
     if (onlyOnChange && key == _lastWarning) return;
     _lastWarning = key;
-    if (key.isEmpty) return;
+    for (final warning in warnings) {
+      stderr.writeln('[WARN] $warning');
+    }
+    if (result == null || result.isComplete) return;
 
     stderr.writeln(
       '[WARN] pubspec.yaml is missing asset declarations, '
       'so Flutter cannot load these assets:',
     );
-    for (final directory in result!.missingDirectories) {
+    for (final directory in result.missingDirectories) {
       stderr.writeln('  - $directory');
     }
     stderr.writeln(

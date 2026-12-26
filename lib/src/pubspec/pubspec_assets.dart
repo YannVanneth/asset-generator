@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:lazy_asset_generator/lazy_asset_generator/lazy_asset_generator.dart';
+import 'package:lazy_asset_generator/src/generator/resolution_variant.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
@@ -18,7 +18,13 @@ class PubspecAssets {
   /// Directories, each ending in `/`, that hold undeclared assets. Sorted.
   final List<String> missingDirectories;
 
-  const PubspecAssets._(this.pubspecPath, this.missingDirectories);
+  final List<String> warnings;
+
+  const PubspecAssets._(
+    this.pubspecPath,
+    this.missingDirectories,
+    this.warnings,
+  );
 
   /// Whether every asset is declared.
   bool get isComplete => missingDirectories.isEmpty;
@@ -28,28 +34,70 @@ class PubspecAssets {
   /// Returns `null` when the project has no `pubspec.yaml` or is not a
   /// Flutter project, since only Flutter bundles declared assets. Throws a
   /// [FormatException] when the pubspec cannot be parsed.
-  static PubspecAssets? check(String projectRoot, Iterable<String> assetPaths) {
+  static PubspecAssets? check(
+    String projectRoot,
+    Iterable<String> assetPaths, {
+    Iterable<String> excluded = const [],
+  }) {
     final file = File(p.join(projectRoot, 'pubspec.yaml'));
     if (!file.existsSync()) return null;
 
+    return checkSource(
+      file.path,
+      file.readAsStringSync(),
+      assetPaths,
+      excluded: excluded,
+    );
+  }
+
+  /// Validate a tracked build input without reading or modifying the disk.
+  static PubspecAssets? checkSource(
+    String path,
+    String source,
+    Iterable<String> assetPaths, {
+    Iterable<String> excluded = const [],
+  }) {
     final Object? document;
     try {
-      document = loadYaml(file.readAsStringSync());
+      document = loadYaml(source);
     } on YamlException catch (error) {
-      throw FormatException('Could not parse ${file.path}: ${error.message}');
+      throw FormatException('Could not parse $path: ${error.message}');
     }
     if (document is! YamlMap || !_isFlutterProject(document)) return null;
 
     final declared = declaredEntries(document);
     final missing = <String>{};
-    for (final path in assetPaths) {
-      final base = AssetSourceGenerator.baseAssetPath(path);
+    final issues = <String>{};
+    final byCase = {for (final entry in declared) entry.toLowerCase(): entry};
+    for (final asset in assetPaths) {
+      final base = foldResolutionVariant(asset.split('/')).join('/');
       final directory = '${p.posix.dirname(base)}/';
-      if (!declared.contains(directory) && !declared.contains(base)) {
-        missing.add(directory);
+      if (declared.contains(directory) || declared.contains(base)) continue;
+      missing.add(directory);
+      final target = byCase.containsKey(base.toLowerCase()) ? base : directory;
+      final spelling = byCase[target.toLowerCase()];
+      if (spelling != null) {
+        issues.add(
+          "pubspec.yaml case mismatch: '$spelling' should be '$target'.",
+        );
       }
     }
-    return PubspecAssets._(file.path, missing.toList()..sort());
+    for (final asset in excluded) {
+      final base = foldResolutionVariant(asset.split('/')).join('/');
+      if (declared.contains(asset) ||
+          declared.contains(base) ||
+          declared.contains('${p.posix.dirname(base)}/') ||
+          declared.contains('${p.posix.dirname(asset)}/')) {
+        issues.add(
+          "Excluded '$asset' is covered by pubspec.yaml. Flutter may still bundle it.",
+        );
+      }
+    }
+    return PubspecAssets._(
+      path,
+      missing.toList()..sort(),
+      issues.toList()..sort(),
+    );
   }
 
   /// Appends [directories] to `flutter: assets:` in [pubspecPath], creating

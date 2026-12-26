@@ -36,6 +36,14 @@ jobs:
       - name: Analyze
         run: dart analyze
 
+      - name: Check the native renderer
+        if: matrix.sdk == 'stable'
+        working-directory: native
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
       - name: Run tests
         run: dart test
 
@@ -50,3 +58,13 @@ jobs:
           dart run build_runner build --delete-conflicting-outputs
           dart analyze
           dart run lib/main.dart
+
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: dart pub get
+      - run: bash tool/verify_flutter.sh

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:lazy_asset_generator/src/cli/pubspec_reporter.dart';
 import 'package:lazy_asset_generator/src/cli/watcher.dart';
 import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
+import 'package:lazy_asset_generator/src/generator/dart_asset_generator.dart';
 import 'package:lazy_asset_generator/src/parser/annotation_parser.dart';
 import 'package:path/path.dart' as p;
 
@@ -63,25 +64,35 @@ class CliRunner {
       return 1;
     }
 
-    final configs = AnnotationParser.scanDirectory(libDir.path);
-    if (configs.isEmpty) {
-      stdout.writeln('[INFO] No @GenerateAssets annotations found in lib/.');
+    final List<AssetConfig> configs;
+    try {
+      configs = AnnotationParser.project(projectRoot);
+    } on FormatException catch (error) {
+      stderr.writeln('[ERROR] ${error.message}');
+      return 1;
+    }
+    if (configs.isEmpty && !watchMode) {
+      stdout.writeln('[INFO] No annotated manager or assets/ directory found.');
       return 0;
     }
 
-    final engineName = (!forceDart && _nativeEngine.isAvailable)
-        ? 'Rust Native FFI'
-        : 'Pure Dart';
     if (verbose) {
+      final engineName =
+          configs.any((c) => c.standalone == null) &&
+              !forceDart &&
+              _nativeEngine.isAvailable
+          ? 'Rust Native FFI'
+          : 'Pure Dart';
       stdout.writeln('[INFO] Using $engineName engine for $projectRoot');
     }
 
     // Perform initial generation
+    final batch = AssetBatch();
     final success = _generateAll(
       projectRoot,
       configs,
       forceDart: forceDart,
-      verbose: verbose,
+      batch: batch,
     );
     if (!success && !watchMode) {
       return 1;
@@ -91,7 +102,7 @@ class CliRunner {
       projectRoot,
       syncPubspec: syncPubspec,
     );
-    final pubspec = pubspecReporter.report(configs);
+    final pubspec = pubspecReporter.report(batch);
     if (checkPubspec && pubspec != null && !pubspec.isComplete) {
       return 1;
     }
@@ -114,7 +125,7 @@ class CliRunner {
     String projectRoot,
     List<AssetConfig> configs, {
     required bool forceDart,
-    required bool verbose,
+    required AssetBatch batch,
   }) {
     var allSucceeded = true;
     for (final config in configs) {
@@ -123,7 +134,7 @@ class CliRunner {
         _nativeEngine.generate(
           projectRoot: projectRoot,
           config: config,
-          writeToFile: true,
+          batch: batch,
           forceDart: forceDart,
         );
         sw.stop();
@@ -145,6 +156,9 @@ class CliRunner {
 Lazy Asset Generator CLI
 
 Usage: dart run lazy_asset_generator [options]
+
+Generates lib/gen/assets.dart from assets/ when no @GenerateAssets manager
+is present. Annotated projects keep their existing .g.dart output.
 
 Options:
   -w, --watch          Start continuous file watcher daemon

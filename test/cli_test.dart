@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:image/image.dart' as image;
 import 'package:lazy_asset_generator/src/cli/runner.dart';
 import 'package:lazy_asset_generator/src/cli/watcher.dart';
 import 'package:lazy_asset_generator/src/ffi/native_bindings.dart';
@@ -13,9 +14,15 @@ String _flutterProject(List<String> assets, String pubspec) {
   final dir = Directory.systemTemp.createTempSync('cli_pubspec_');
   addTearDown(() => dir.deleteSync(recursive: true));
   for (final asset in assets) {
-    File(p.join(dir.path, asset))
-      ..createSync(recursive: true)
-      ..writeAsStringSync('x');
+    final file = File(p.join(dir.path, asset))..createSync(recursive: true);
+    if (asset.endsWith('.png')) {
+      final size = asset.contains('/2.0x/') ? 2 : 1;
+      file.writeAsBytesSync(
+        image.encodePng(image.Image(width: size, height: size)),
+      );
+    } else {
+      file.writeAsStringSync('x');
+    }
   }
   File(p.join(dir.path, 'lib', 'assets.dart'))
     ..createSync(recursive: true)
@@ -154,6 +161,65 @@ class DataAssets extends _DataAssetsContext {}
     });
   });
 
+  group('asset exclusions', () {
+    test('rejects unsupported or invalid patterns without generating', () async {
+      final root = _flutterProject(_images, 'name: app');
+      for (final value in ['myPatterns', "['../images/**']", "['[']"]) {
+        File(p.join(root, 'lib', 'assets.dart')).writeAsStringSync(
+          '@GenerateAssets(exclude: $value) class Assets extends _AssetsContext {}',
+        );
+        expect(await CliRunner().run(['--path', root]), 1);
+        expect(
+          File(p.join(root, 'lib', 'assets.g.dart')).existsSync(),
+          isFalse,
+        );
+      }
+    });
+
+    test('filters discovery, values, pubspec sync and checks', () async {
+      final root = _flutterProject([
+        ..._images,
+        'assets/images/logo.psd',
+        'assets/drafts/mock.png',
+      ], 'name: app\nflutter: {}\n');
+      File(p.join(root, 'lib', 'assets.dart')).writeAsStringSync("""
+part 'assets.g.dart';
+@GenerateAssets(recursive: true, exclude: ['drafts/**', '**.psd', 'images/marketing/**'])
+class Assets extends _AssetsContext {}
+""");
+      final runner = CliRunner();
+      expect(await runner.run(['--path', root, '--sync-pubspec']), 0);
+      final output = File(
+        p.join(root, 'lib', 'assets.g.dart'),
+      ).readAsStringSync();
+      expect(output, contains('logo.png'));
+      expect(output, isNot(contains('marketing')));
+      expect(output, isNot(contains('drafts')));
+      expect(output, isNot(contains('psd')));
+      final yaml = File(p.join(root, 'pubspec.yaml')).readAsStringSync();
+      expect(yaml, contains('assets/images/'));
+      expect(yaml, isNot(contains('drafts')));
+      expect(yaml, isNot(contains('marketing')));
+      expect(await runner.run(['--path', root, '--force-dart', '--check']), 0);
+    });
+
+    test(
+      'fails when exclusions empty an explicitly requested folder',
+      () async {
+        final root = _flutterProject(_images, 'name: app');
+        File(p.join(root, 'lib', 'assets.dart')).writeAsStringSync("""
+@GenerateAssets(folder: 'images', exclude: ['images/**'])
+class Assets extends _AssetsContext {}
+""");
+        expect(await CliRunner().run(['--path', root]), 1);
+        expect(
+          File(p.join(root, 'lib', 'assets.g.dart')).existsSync(),
+          isFalse,
+        );
+      },
+    );
+  });
+
   group('AssetWatcher', () {
     test('AssetWatcher detects asset additions and regenerates code', () async {
       final tempDir = Directory.systemTemp.createTempSync('watcher_test_');
@@ -169,7 +235,7 @@ class DataAssets extends _DataAssetsContext {}
 import 'package:lazy_asset_generator/lazy_asset_generator.dart';
 part 'assets.g.dart';
 
-@GenerateAssets(folders: ['images'], recursive: true)
+@GenerateAssets(folders: ['images'], recursive: true, exclude: ['**.psd'])
 class Assets extends _AssetsContext {}
 ''');
 
@@ -193,6 +259,7 @@ class Assets extends _AssetsContext {}
       // Give watcher 100ms to bind to stream
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
+      File(p.join(imgDir.path, 'banner.psd')).writeAsStringSync('draft');
       // Add a new asset banner.png
       File(p.join(imgDir.path, 'banner.png')).writeAsStringSync('png');
 

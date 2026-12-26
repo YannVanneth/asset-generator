@@ -1,0 +1,25 @@
+name: standalone_test
+environment:
+  sdk: ^3.8.0
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.2.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  assets:
+    - assets/images/
+    - assets/icons/
+    - assets/data/
+    - assets/loading/
+    - assets/brands/default/
+    - assets/brands/other/
+lazy_asset_generator:
+  variants: true
+  brands: true
+  gallery: true
+  animation: true
+  enums:
+    icons: AppIcon

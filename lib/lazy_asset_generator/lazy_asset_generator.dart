@@ -1,10 +1,15 @@
 library;
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:analyzer/dart/element/element.dart';
 import 'package:build/build.dart';
 import 'package:glob/glob.dart';
+import 'package:lazy_asset_generator/src/generator/asset_exclusions.dart';
+import 'package:lazy_asset_generator/src/generator/asset_inspection.dart';
+import 'package:lazy_asset_generator/src/generator/resolution_variant.dart';
+import 'package:lazy_asset_generator/src/pubspec/pubspec_assets.dart';
 import 'package:path/path.dart' as p;
 import 'package:source_gen/source_gen.dart';
 
@@ -59,6 +64,14 @@ class AssetFolderGenerator extends GeneratorForAnnotation<GenerateAssets> {
         .listValue
         .map((value) => value.toStringValue() ?? '')
         .toList();
+    final excluded = <String>{};
+    final exclusions = AssetExclusions(
+      annotation
+          .read('exclude')
+          .listValue
+          .map((value) => value.toStringValue()!),
+      recordMatches: excluded,
+    );
     final recursive = annotation.read('recursive').boolValue;
     final configuredClassName = _readString(annotation, 'className');
 
@@ -73,7 +86,7 @@ class AssetFolderGenerator extends GeneratorForAnnotation<GenerateAssets> {
         ? [folderName]
         : folders.isNotEmpty
         ? folders
-        : await _discoverFolders(buildStep, recursive);
+        : await _discoverFolders(buildStep, recursive, exclusions);
 
     if (targetFolders.isEmpty) {
       throw FormatException(
@@ -90,7 +103,7 @@ class AssetFolderGenerator extends GeneratorForAnnotation<GenerateAssets> {
           : Glob('assets/$normalizedFolder/*');
       final assets = <String>[];
       await for (final asset in buildStep.findAssets(glob)) {
-        if (_isVisibleAsset(asset.path)) {
+        if (_isVisibleAsset(asset.path) && !exclusions.matches(asset.path)) {
           assets.add(asset.path);
         }
       }
@@ -108,7 +121,26 @@ class AssetFolderGenerator extends GeneratorForAnnotation<GenerateAssets> {
         : configuredClassName;
     _validateClassName(className);
 
-    return AssetSourceGenerator._generate(
+    final paths = assetsByFolder.values.expand((paths) => paths).toSet();
+    final inspection = AssetInspection(
+      maxImageSizeKB: annotation.peek('maxImageSizeKB')?.intValue,
+    );
+    for (final path in paths.where(AssetInspection.needsContent)) {
+      final bytes = await buildStep.readAsBytes(
+        AssetId(buildStep.inputId.package, path),
+      );
+      inspection.inspect(
+        path,
+        bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+      );
+    }
+    inspection.finish(paths);
+    for (final warning in inspection.warnings.toList()..sort()) {
+      log.warning('${buildStep.inputId.path}: $warning');
+    }
+
+    final output = AssetSourceGenerator._generate(
+      documentation: inspection.documentation,
       inputFileName: p.basename(buildStep.inputId.path),
       includePartDirective: false,
       existingNames: LibraryReader(element.library).allElements
@@ -129,11 +161,42 @@ class AssetFolderGenerator extends GeneratorForAnnotation<GenerateAssets> {
       assetsByFolder: assetsByFolder,
       recursive: recursive,
     );
+    await _warnAboutBundle(buildStep, paths, excluded);
+    return output;
+  }
+
+  Future<void> _warnAboutBundle(
+    BuildStep step,
+    Iterable<String> assets,
+    Set<String> excluded,
+  ) async {
+    final id = AssetId(step.inputId.package, 'pubspec.yaml');
+    if (!await step.canRead(id)) return;
+    try {
+      final result = PubspecAssets.checkSource(
+        id.path,
+        await step.readAsString(id),
+        assets,
+        excluded: excluded,
+      );
+      if (result == null) return;
+      for (final directory in result.missingDirectories) {
+        log.warning(
+          "${step.inputId.path}: Missing asset declaration. Add '- $directory' under flutter.assets in pubspec.yaml.",
+        );
+      }
+      for (final warning in result.warnings) {
+        log.warning('${step.inputId.path}: $warning');
+      }
+    } on FormatException catch (error) {
+      log.warning('${step.inputId.path}: ${error.message}');
+    }
   }
 
   Future<List<String>> _discoverFolders(
     BuildStep buildStep,
     bool recursive,
+    AssetExclusions exclusions,
   ) async {
     final folders = <String>{};
     final glob = recursive ? Glob('assets/**') : Glob('assets/*/*');
@@ -142,7 +205,8 @@ class AssetFolderGenerator extends GeneratorForAnnotation<GenerateAssets> {
       if (segments.length > 1 &&
           segments.first == 'assets' &&
           !segments[1].startsWith('.') &&
-          _isVisibleAsset(asset.path)) {
+          _isVisibleAsset(asset.path) &&
+          !exclusions.matches(asset.path)) {
         folders.add(segments[1]);
       }
     }
@@ -162,7 +226,9 @@ class AssetSourceGenerator {
     required Iterable<String> folders,
     required Map<String, Iterable<String>> assetsByFolder,
     bool recursive = false,
+    Map<String, String> documentation = const {},
   }) => _generate(
+    documentation: documentation,
     inputFileName: inputFileName,
     contextClassName: contextClassName,
     folders: folders,
@@ -181,7 +247,7 @@ class AssetSourceGenerator {
   /// `assets/images/2.0x/logo.png` becomes `assets/images/logo.png`; any
   /// other path is returned unchanged.
   static String baseAssetPath(String path) =>
-      _foldResolutionVariant(path.split('/')).join('/');
+      foldResolutionVariant(path.split('/')).join('/');
 
   /// Whether [path] is visible, meaning no segment is empty or hidden.
   static bool isVisibleAsset(String path) => _isVisibleAsset(path);
@@ -193,6 +259,7 @@ class AssetSourceGenerator {
     required Map<String, Iterable<String>> assetsByFolder,
     bool recursive = false,
     bool includePartDirective = true,
+    required Map<String, String> documentation,
     Set<String> existingNames = const {},
   }) {
     _validateClassName(contextClassName);
@@ -226,7 +293,7 @@ class AssetSourceGenerator {
         }
         // Flutter picks `2.0x/logo.png` automatically for `logo.png`, so a
         // resolution variant maps onto its base asset instead of a new group.
-        final baseSegments = _foldResolutionVariant(segments);
+        final baseSegments = foldResolutionVariant(segments);
         if (!recursive && baseSegments.length != 1) continue;
         final basePath = '$expectedPrefix${baseSegments.join('/')}';
         if (!seenBasePaths.add(basePath)) continue;
@@ -282,6 +349,7 @@ class AssetSourceGenerator {
     for (final folder in normalizedFolders) {
       _renderNode(
         output,
+        documentation: documentation,
         root: trees[folder]!,
         folder: folder,
         pathSegments: const [],
@@ -437,6 +505,7 @@ class AssetSourceGenerator {
     required _AssetNode root,
     required String folder,
     required List<String> pathSegments,
+    required Map<String, String> documentation,
   }) {
     final className = _classNameFor(folder, pathSegments);
     output.writeln('class $className {');
@@ -455,6 +524,8 @@ class AssetSourceGenerator {
     for (final file
         in root.files.toList()
           ..sort((a, b) => a.assetPath.compareTo(b.assetPath))) {
+      final doc = documentation[file.assetPath];
+      if (doc != null) output.writeln('  /// $doc');
       final identifier = file.path.sanitizeIdentifier;
       final methodName = folder.sanitizeIdentifier;
       output.writeln(
@@ -476,6 +547,7 @@ class AssetSourceGenerator {
           ..sort((a, b) => a.key.compareTo(b.key))) {
       _renderNode(
         output,
+        documentation: documentation,
         root: entry.value,
         folder: folder,
         pathSegments: [...pathSegments, entry.key],
@@ -511,17 +583,6 @@ class _AssetFile {
   _AssetFile(this.assetPath, this.relativePath);
 
   String get path => p.basename(assetPath);
-}
-
-/// Directory names Flutter treats as resolution variants, such as `2.0x`.
-final _resolutionVariant = RegExp(r'^\d+(\.\d+)?x$');
-
-List<String> _foldResolutionVariant(List<String> segments) {
-  if (segments.length < 2 ||
-      !_resolutionVariant.hasMatch(segments[segments.length - 2])) {
-    return segments;
-  }
-  return [...segments.take(segments.length - 2), segments.last];
 }
 
 /// Member generated on every helper class that lists all of its asset paths.
