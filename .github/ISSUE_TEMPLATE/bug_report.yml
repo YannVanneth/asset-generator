@@ -1,0 +1,79 @@
+name: Bug Report
+description: Report a bug in code generation, CLI, watcher, build_runner, or pubspec diagnostics
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please include a minimal reproduction so we can diagnose and fix it quickly.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what happened.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Workflow / Command
+      options:
+        - Standalone CLI (lib/gen/assets.dart)
+        - Standalone CLI Watcher (--watch)
+        - Annotation + CLI (@GenerateAssets)
+        - Annotation + build_runner
+        - Monorepo Workspace (--workspace)
+        - Audit / Verify / Image Tools (--audit, --verify, --generate-variants, --optimize)
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Generator Engine
+      options:
+        - Default (auto)
+        - Pure Dart (--force-dart)
+        - Rust FFI
+        - build_runner
+        - Not sure
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: lazy_asset_generator version
+      placeholder: "e.g. 1.10.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment (OS, Dart & Flutter SDK)
+      placeholder: "e.g. macOS 15 / Linux / Windows 11, Dart 3.8.0, Flutter 3.29.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Include your relevant `pubspec.yaml` snippet, `@GenerateAssets` annotation (if used), and asset folder layout.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Expected vs actual output / logs
+      description: Paste any error messages, stack traces, or unexpected generated Dart output.
+      render: shell
+    validations:
+      required: false

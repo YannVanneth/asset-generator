@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Package Documentation (pub.dev)
+    url: https://pub.dev/packages/lazy_asset_generator
+    about: Check installation, standalone configuration, and CLI flags on pub.dev.
+  - name: Contributing Guide
+    url: https://github.com/YannVanneth/asset-generator/blob/main/CONTRIBUTING.md
+    about: Local checks and pull request guidelines.

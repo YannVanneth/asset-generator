@@ -1,0 +1,43 @@
+name: Feature Request
+description: Suggest a new asset helper, CLI flag, inspection check, or integration
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that would improve `lazy_asset_generator`? Tell us about the problem it solves!
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What pain point or workflow limitation are you running into?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the API, `pubspec.yaml` option, or CLI flag you would like to see.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: targets
+    attributes:
+      label: Target project types
+      options:
+        - label: Flutter app
+        - label: "Shared Flutter package (`package: true`)"
+        - label: Pure Dart package
+        - label: Monorepo / Dart Pub Workspace
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered / additional context
+      description: Any workarounds, links, or examples from other tools.
+    validations:
+      required: false
