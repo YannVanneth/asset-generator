@@ -50,6 +50,27 @@ void main() {
         );
       },
     );
+
+    test('rejects non-positive or non-literal maxImageSizeKB', () {
+      for (final value in ['0', '-5', 'limit', "'10'"]) {
+        final source =
+            '''
+        @GenerateAssets(folder: 'images', maxImageSizeKB: $value)
+        class Assets extends _AssetsContext {}
+        ''';
+        expect(
+          () => AnnotationParser.parseSource(source, 'lib/size.dart'),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('maxImageSizeKB'),
+            ),
+          ),
+          reason: 'maxImageSizeKB: $value',
+        );
+      }
+    });
   });
 
   group('DartAssetGenerator', () {

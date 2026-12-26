@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::generator::{generate_dart_code, normalize_folder};
+use crate::generator::{generate_with_docs, normalize_folder};
 use crate::scanner::scan_assets;
 
 #[derive(Deserialize)]
@@ -16,12 +16,31 @@ struct GeneratorConfig {
     recursive: bool,
     #[serde(default = "default_true")]
     include_part: bool,
+    assets_by_folder: Option<HashMap<String, Vec<String>>>,
+    #[serde(default)]
+    documentation: HashMap<String, String>,
 }
 
 fn default_true() -> bool {
     true
 }
 
+// The versioned entry point prevents older libraries from silently ignoring
+// prefiltered paths and documentation.
+/// # Safety
+/// Each non-null input must point to a valid NUL-terminated C string for the
+/// duration of the call. Free the returned string with lazy_asset_free_string.
+#[no_mangle]
+pub unsafe extern "C" fn lazy_asset_generate_v2(
+    project_root_ptr: *const c_char,
+    config_json_ptr: *const c_char,
+) -> *mut c_char {
+    lazy_asset_generate(project_root_ptr, config_json_ptr)
+}
+
+/// # Safety
+/// Each non-null input must point to a valid NUL-terminated C string for the
+/// duration of the call. Free the returned string with lazy_asset_free_string.
 #[no_mangle]
 pub unsafe extern "C" fn lazy_asset_generate(
     project_root_ptr: *const c_char,
@@ -47,28 +66,35 @@ pub unsafe extern "C" fn lazy_asset_generate(
     };
 
     let root_path = Path::new(project_root_str);
-    let mut assets_by_folder = HashMap::new();
+    let assets_by_folder = if let Some(assets) = config.assets_by_folder {
+        assets
+    } else {
+        let mut assets_by_folder = HashMap::new();
 
-    for folder in &config.folders {
-        let normalized = match normalize_folder(folder) {
-            Ok(normalized) => normalized,
-            Err(err) => return return_error(&err),
-        };
-        match scan_assets(root_path, &normalized, config.recursive) {
-            Ok(paths) => {
-                assets_by_folder.insert(normalized, paths);
+        for folder in &config.folders {
+            let normalized = match normalize_folder(folder) {
+                Ok(normalized) => normalized,
+                Err(err) => return return_error(&err),
+            };
+            match scan_assets(root_path, &normalized, config.recursive) {
+                Ok(paths) => {
+                    assets_by_folder.insert(normalized, paths);
+                }
+                Err(err) => return return_error(&err),
             }
-            Err(err) => return return_error(&err),
         }
-    }
 
-    match generate_dart_code(
+        assets_by_folder
+    };
+
+    match generate_with_docs(
         &config.input_file_name,
         &config.context_class_name,
         &config.folders,
         &assets_by_folder,
         config.recursive,
         config.include_part,
+        &config.documentation,
     ) {
         Ok(code) => match CString::new(code) {
             Ok(c_str) => c_str.into_raw(),
@@ -88,6 +114,9 @@ fn return_error(msg: &str) -> *mut c_char {
         .into_raw()
 }
 
+/// # Safety
+/// A non-null pointer must be an unmodified, still-owned result of this
+/// library's generator. It must never be passed here twice.
 #[no_mangle]
 pub unsafe extern "C" fn lazy_asset_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {

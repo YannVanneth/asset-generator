@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:lazy_asset_generator/src/generator/standalone_options.dart';
 import 'package:path/path.dart' as p;
 
 /// Configuration extracted from an `@GenerateAssets` annotation.
@@ -11,6 +12,9 @@ class AssetConfig {
   final String className;
   final List<String> folders;
   final bool recursive;
+  final List<String> exclude;
+  final int? maxImageSizeKB;
+  final StandaloneOptions? standalone;
 
   const AssetConfig({
     required this.targetFilePath,
@@ -18,6 +22,9 @@ class AssetConfig {
     required this.className,
     required this.folders,
     required this.recursive,
+    this.exclude = const [],
+    this.maxImageSizeKB,
+    this.standalone,
   });
 
   String get inputFileName => p.basename(targetFilePath);
@@ -29,6 +36,9 @@ class AssetConfig {
     className: className,
     folders: folders,
     recursive: recursive,
+    exclude: exclude,
+    maxImageSizeKB: maxImageSizeKB,
+    standalone: standalone,
   );
 
   Map<String, dynamic> toJson() => {
@@ -46,7 +56,17 @@ class AnnotationParser {
   static List<AssetConfig> parseFile(String path) {
     final file = File(path);
     if (!file.existsSync()) return const [];
-    return parseSource(file.readAsStringSync(), path);
+    final String text;
+    try {
+      text = file.readAsStringSync();
+    } on FileSystemException {
+      return const [];
+    }
+    if (!text.contains('GenerateAssets') ||
+        text.startsWith(StandaloneOptions.marker)) {
+      return const [];
+    }
+    return parseSource(text, path);
   }
 
   /// Parses Dart [source] string and extracts all [AssetConfig] declarations.
@@ -87,13 +107,46 @@ class AnnotationParser {
     return configs;
   }
 
+  static List<AssetConfig> project(String root) {
+    final managers = scanDirectory(p.join(root, 'lib'));
+    if (managers.isNotEmpty) {
+      return managers;
+    }
+    final hasPubspec = File(p.join(root, 'pubspec.yaml')).existsSync();
+    final hasDefaultAssets = Directory(p.join(root, 'assets')).existsSync();
+    if (!hasPubspec && !hasDefaultAssets) {
+      return const [];
+    }
+    final options = StandaloneOptions.read(root);
+    final hasAnyRoot = options.assetsDirs.any(
+      (dir) => Directory(p.join(root, dir)).existsSync(),
+    );
+    final hasFonts =
+        options.flutter && options.fonts && options.declaredFonts.isNotEmpty;
+    if (!hasAnyRoot && !hasFonts) {
+      return const [];
+    }
+    return [
+      AssetConfig(
+        targetFilePath: options.outputPath,
+        outputFilePath: options.outputPath,
+        className: options.className,
+        folders: const [],
+        recursive: true,
+        exclude: options.exclude,
+        maxImageSizeKB: options.maxImageSizeKB,
+        standalone: options,
+      ),
+    ];
+  }
+
   /// Scans a directory (e.g. `lib/`) for all Dart files containing `@GenerateAssets`.
   static List<AssetConfig> scanDirectory(String dirPath) {
     final dir = Directory(dirPath);
     if (!dir.existsSync()) return const [];
 
     final configs = <AssetConfig>[];
-    for (final entity in dir.listSync(recursive: true)) {
+    for (final entity in dir.listSync(recursive: true, followLinks: false)) {
       if (entity is File &&
           entity.path.endsWith('.dart') &&
           !entity.path.endsWith('.g.dart')) {
@@ -111,7 +164,9 @@ class AnnotationParser {
     final args = annotation.arguments?.arguments;
     var folderName = '';
     var folders = <String>[];
+    var exclude = <String>[];
     var recursive = false;
+    int? maxImageSizeKB;
     var configuredClassName = '';
 
     if (args != null) {
@@ -165,6 +220,25 @@ class AnnotationParser {
                   .map((e) => e.value)
                   .toList();
             }
+          case 'exclude':
+            if (expression is! ListLiteral ||
+                expression.elements.any((e) => e is! SimpleStringLiteral)) {
+              throw const FormatException(
+                'The CLI requires exclude to be a literal list of strings.',
+              );
+            }
+            exclude = expression.elements
+                .cast<SimpleStringLiteral>()
+                .map((e) => e.value)
+                .toList();
+          case 'maxImageSizeKB':
+            if (expression is NullLiteral) break;
+            if (expression is! IntegerLiteral || (expression.value ?? 0) <= 0) {
+              throw const FormatException(
+                'maxImageSizeKB must be a positive integer literal.',
+              );
+            }
+            maxImageSizeKB = expression.value;
           case 'recursive':
             if (expression is BooleanLiteral) {
               recursive = expression.value;
@@ -212,6 +286,8 @@ class AnnotationParser {
       className: className,
       folders: targetFolders,
       recursive: recursive,
+      exclude: exclude,
+      maxImageSizeKB: maxImageSizeKB,
     );
   }
 }

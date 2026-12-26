@@ -1,0 +1,123 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:standalone_test/gen/assets.dart';
+import 'package:standalone_test/gen/asset_gallery.dart';
+
+class LocalBundle extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) async =>
+      ByteData.sublistView(Uint8List.fromList(utf8.encode('x{"n":3}')), 1);
+}
+
+void main() {
+  test('typed access, variants, enum, brand, data', () async {
+    const provider = AssetImage(AssetPaths.imagesLogo);
+    expect(Assets.images.logo.provider, provider);
+    expect(Assets.images.logo.width, 1);
+    expect(Assets.images.logo.height, 1);
+    expect(Assets.images.logo.aspectRatio, 1.0);
+    expect(Assets.images.logo.size, greaterThan(0));
+    expect(Assets.images.logo.hash, AssetHashes.imagesLogo);
+    expect(Assets.images.logo.hash, hasLength(12));
+    expect(Assets.icons.icon.isSvg, isTrue);
+    expect(Assets.images.logo.ext, 'png');
+    expect(Assets.images.find('logo')?.path, provider.assetName);
+    expect(Assets.images.logo.variant('km').path, Assets.images.logoKm.path);
+    expect(Assets.images.logo.variant('unavailable'), Assets.images.logo);
+    expect(Assets.brands.forName('unknown').logo.path, contains('/default/'));
+    expect(Assets.brands.forName('other').logo.path, contains('/other/'));
+    expect(AppIcon.icon.path, Assets.icons.icon.path);
+    final loader = AssetLoader(LocalBundle());
+    expect(await loader.decode('config', (map) => map['n']), 3);
+    expect(await loader.base64('config'), base64Encode(utf8.encode('{"n":3}')));
+    expect(await loader.dataUri('config'), startsWith('data:'));
+    expect(Assets.images.logo().errorBuilder, isNull);
+    for (final invalidSize in [0.0, -1.0, double.nan, double.infinity]) {
+      expect(() => Assets.images.logo.thumbnail(invalidSize), throwsArgumentError);
+    }
+    for (final invalidFps in [0, -5, 1001]) {
+      expect(() => Assets.loading.animate(fps: invalidFps), throwsArgumentError);
+    }
+  });
+
+  testWidgets('raster, SVG, theme, fallback, button and thumbnail', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Builder(
+          builder: (context) {
+            final fallback = Assets.images.logo(fallback: Assets.icons.icon);
+            return Column(
+              children: [
+                Assets.images.logo(
+                  width: 36,
+                  height: 28,
+                  semanticLabel: 'Logo',
+                ),
+                fallback.errorBuilder!(context, Exception(), null),
+                Assets.images.logo.button(
+                  onPressed: () => taps++,
+                  tooltip: 'Action',
+                ),
+                Assets.images.logo.themed(context),
+                Assets.images.logo.thumbnail(20),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SvgPicture), findsOneWidget);
+    expect(tester.widget<Image>(find.byType(Image).first).width, 36);
+    expect(
+      tester
+          .widgetList<Image>(find.byType(Image))
+          .any((w) => w.image == Assets.images.logoDark.provider),
+      isTrue,
+    );
+    expect(
+      tester
+          .widgetList<Image>(find.byType(Image))
+          .any((w) => w.image is ResizeImage),
+      isTrue,
+    );
+    await tester.tap(find.byTooltip('Action'));
+    expect(taps, 1);
+
+    final context = tester.element(find.byType(Column));
+    await expectLater(
+      Assets.images.preload(context, concurrency: 0),
+      throwsArgumentError,
+    );
+    await expectLater(
+      Assets.images.preload(context, concurrency: -1),
+      throwsArgumentError,
+    );
+    await tester.runAsync(() => Assets.images.preload(context, concurrency: 2));
+  });
+
+  testWidgets('gallery and animation dispose cleanly', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Assets.loading.animate(fps: 4)));
+    expect(
+      tester.widget<Image>(find.byType(Image)).image,
+      Assets.loading.frame2.provider,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      tester.widget<Image>(find.byType(Image)).image,
+      Assets.loading.frame10.provider,
+    );
+    await tester.pumpWidget(const MaterialApp(home: AssetGallery()));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'logo_dark');
+    await tester.pump();
+    expect(find.text('Assets.images.logoDark'), findsOneWidget);
+  });
+}

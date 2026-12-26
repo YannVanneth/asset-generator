@@ -47,7 +47,7 @@ class NativeAssetEngine {
       if (libFile != null && libFile.existsSync()) {
         final dylib = DynamicLibrary.open(libFile.path);
         _generateFn = dylib.lookupFunction<_GenerateNative, _GenerateDart>(
-          'lazy_asset_generate',
+          'lazy_asset_generate_v2',
         );
         _freeStringFn = dylib
             .lookupFunction<_FreeStringNative, _FreeStringDart>(
@@ -178,23 +178,32 @@ class NativeAssetEngine {
     required String projectRoot,
     required AssetConfig config,
     bool writeToFile = true,
+    bool verify = false,
     bool forceDart = false,
-  }) {
-    // Folder discovery happens in Dart so both engines scan the same folders.
-    final resolved = DartAssetGenerator.resolveFolders(
-      projectRoot: projectRoot,
-      config: config,
-    );
-    if (forceDart || !isAvailable) {
-      return DartAssetGenerator.generate(
-        projectRoot: projectRoot,
-        config: resolved,
-        writeToFile: writeToFile,
-      );
-    }
+    AssetBatch? batch,
+  }) => DartAssetGenerator.generate(
+    projectRoot: projectRoot,
+    config: config,
+    writeToFile: writeToFile,
+    verify: verify,
+    batch: batch,
+    render: config.standalone != null || forceDart || !isAvailable
+        ? null
+        : (config, assets, docs) => _render(projectRoot, config, assets, docs),
+  );
 
+  String _render(
+    String projectRoot,
+    AssetConfig config,
+    Map<String, List<String>> assets,
+    Map<String, String> docs,
+  ) {
     final rootUtf8 = projectRoot.toNativeUtf8();
-    final jsonStr = jsonEncode(resolved.toJson());
+    final jsonStr = jsonEncode({
+      ...config.withFolders(assets.keys.toList()).toJson(),
+      'assets_by_folder': assets,
+      'documentation': docs,
+    });
     final jsonUtf8 = jsonStr.toNativeUtf8();
 
     Pointer<Utf8>? resultPtr;
@@ -205,12 +214,6 @@ class NativeAssetEngine {
       if (resultStr.startsWith('__ERROR__: ')) {
         final errorMsg = resultStr.substring('__ERROR__: '.length);
         throw FormatException(errorMsg);
-      }
-
-      if (writeToFile) {
-        final outFile = File(p.join(projectRoot, resolved.outputFilePath));
-        outFile.parent.createSync(recursive: true);
-        outFile.writeAsStringSync(resultStr);
       }
 
       return resultStr;

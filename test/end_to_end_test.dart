@@ -41,6 +41,9 @@ dependencies:
     path: ${jsonEncode(Directory.current.path)}
 dev_dependencies:
   build_runner: ^2.8.0
+flutter:
+  assets:
+    - assets/images/
 ''');
       await write('lib/manager.dart', r'''
 import 'dart:convert';
@@ -53,21 +56,28 @@ void main() {
   print(jsonEncode([assets.images.logo, assets.cash.priceUsd, assets.images.marketing.banner]));
 }
 ''');
+      await write('assets/data/config.json', '{}');
       await write('assets/images/logo.png', '');
       await write(r'assets/cash$/price$usd.png', '');
       await write('assets/images/marketing/banner.png', '');
       await dart(['pub', 'get', '--offline']);
-      Future<String> generate() async {
-        await dart([
+      Future<String> generate({bool expectWarning = false}) async {
+        final build = await dart([
           'run',
           'build_runner',
           'build',
           '--delete-conflicting-outputs',
         ]);
+        if (expectWarning) {
+          expect(
+            '${build.stdout}\n${build.stderr}',
+            contains("Add '- assets/images/marketing/'"),
+          );
+        }
         return File('${directory.path}/lib/manager.g.dart').readAsString();
       }
 
-      final initial = await generate();
+      final initial = await generate(expectWarning: true);
       await dart(['analyze']);
       final execution = await dart(['run', 'lib/manager.dart']);
       expect(jsonDecode((execution.stdout as String).trim()), [
@@ -75,6 +85,13 @@ void main() {
         r'assets/cash$/price$usd.png',
         'assets/images/marketing/banner.png',
       ]);
+      expect(await generate(), initial);
+      await write('assets/data/config.json', '{"ok":true}');
+      expect(
+        await generate(),
+        contains('`assets/data/config.json` · 11 bytes'),
+      );
+      await write('assets/data/config.json', '{}');
       expect(await generate(), initial);
       await write('assets/images/added.png', '');
       expect(await generate(), contains('final String added'));

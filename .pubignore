@@ -37,3 +37,6 @@ docs/
 
 # graphify knowledge-graph output (local only)
 graphify-out/
+
+# Local verification fixtures and benchmarks
+tool/
